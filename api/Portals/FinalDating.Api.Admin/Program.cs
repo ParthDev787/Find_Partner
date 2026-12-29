@@ -1,0 +1,23 @@
+using FinalDating.Core.Extensions;
+using FinalDating.Core.Modules;
+using FinalDating.Module.AccessControl;
+using FinalDating.Module.Auth;
+using FinalDating.Module.Feedback;
+using FinalDating.Module.Profiles;
+using FinalDating.Module.Safety;
+using FinalDating.Shared.Extensions;
+
+var builder = WebApplication.CreateBuilder(args);
+
+var (registry, mvc) = builder.AddFinalDatingPortalCore(PortalType.Admin);
+builder.Services
+    .AddFeatureModule<AuthModule>(registry, mvc)
+    .AddFeatureModule<AccessControlModule>(registry, mvc)
+    .AddFeatureModule<ProfilesModule>(registry, mvc)
+    .AddFeatureModule<SafetyModule>(registry, mvc)
+    .AddFeatureModule<FeedbackModule>(registry, mvc);
+
+var app = builder.Build();
+await app.UseFinalDatingPortalPipelineAsync("FinalDating.Api.Admin", PortalType.Admin, registry);
+
+app.Run();

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>FinalDating.Modules.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="NSubstitute" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <ProjectReference Include="..\..\Core\FinalDating.Core\FinalDating.Core.csproj" />
+    <ProjectReference Include="..\..\Data\FinalDating.Data\FinalDating.Data.csproj" />
+    <ProjectReference Include="..\..\Shared\FinalDating.Shared\FinalDating.Shared.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Auth\FinalDating.Module.Auth.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Discovery\FinalDating.Module.Discovery.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Matches\FinalDating.Module.Matches.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Chat\FinalDating.Module.Chat.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Safety\FinalDating.Module.Safety.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Subscriptions\FinalDating.Module.Subscriptions.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.AccessControl\FinalDating.Module.AccessControl.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Profiles\FinalDating.Module.Profiles.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Feedback\FinalDating.Module.Feedback.csproj" />
+  </ItemGroup>
+</Project>

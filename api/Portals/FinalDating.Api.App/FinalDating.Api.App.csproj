@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>FinalDating.Api.App</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\FinalDating.Core\FinalDating.Core.csproj" />
+    <ProjectReference Include="..\..\Shared\FinalDating.Shared\FinalDating.Shared.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Auth\FinalDating.Module.Auth.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Profiles\FinalDating.Module.Profiles.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Discovery\FinalDating.Module.Discovery.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Matches\FinalDating.Module.Matches.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Chat\FinalDating.Module.Chat.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Subscriptions\FinalDating.Module.Subscriptions.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Safety\FinalDating.Module.Safety.csproj" />
+    <ProjectReference Include="..\..\Modules\FinalDating.Module.Feedback\FinalDating.Module.Feedback.csproj" />
+  </ItemGroup>
+</Project>
