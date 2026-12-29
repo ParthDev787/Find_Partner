@@ -1,0 +1,135 @@
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ApiEndpoints } from '../../core/api-client/api-endpoints';
+import { PortalApiService } from '../../core/api-client/portal-api.service';
+import { PagedResult } from '../../core/api-client/api-result.model';
+import { DiscoveryCardDto, DiscoveryPreferencesDto, SwipeResultDto } from '../../core/models/api.models';
+import { ToastService } from '../../core/services/toast.service';
+import { ProfileCardComponent } from '../../shared-ui/components/profile-card.component';
+
+@Component({
+  selector: 'app-discover-feed',
+  standalone: true,
+  imports: [FormsModule, ProfileCardComponent],
+  template: `
+    <div class="max-w-4xl mx-auto space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 class="text-2xl font-bold">Discover People</h1>
+          <p class="text-sm opacity-70">Swipe through compatible profiles near you</p>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" (click)="showFilters.set(!showFilters())">
+          🎚️ Filters
+        </button>
+      </div>
+
+      @if (showFilters()) {
+        <div class="card bg-base-100 border border-base-300 shadow p-4">
+          <div class="grid grid-cols-2 md:grid-cols-5 gap-3 items-end">
+            <div>
+              <label class="label"><span class="label-text text-xs">Min Age</span></label>
+              <input type="number" min="18" max="99" class="input input-bordered input-sm w-full" [(ngModel)]="prefs.minAge" />
+            </div>
+            <div>
+              <label class="label"><span class="label-text text-xs">Max Age</span></label>
+              <input type="number" min="18" max="99" class="input input-bordered input-sm w-full" [(ngModel)]="prefs.maxAge" />
+            </div>
+            <div>
+              <label class="label"><span class="label-text text-xs">Show Me</span></label>
+              <select class="select select-bordered select-sm w-full" [(ngModel)]="prefs.preferredGender">
+                <option value="Everyone">Everyone</option>
+                <option value="Female">Female</option>
+                <option value="Male">Male</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div>
+              <label class="label"><span class="label-text text-xs">Max Distance (km)</span></label>
+              <input type="number" min="5" max="20000" class="input input-bordered input-sm w-full" [(ngModel)]="prefs.maxDistanceKm" />
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" (click)="savePreferencesAndReload()">Apply</button>
+          </div>
+        </div>
+      }
+
+      @if (loading()) {
+        <div class="flex justify-center py-16"><span class="loading loading-spinner loading-lg text-primary"></span></div>
+      } @else if (cards().length > 0) {
+        <app-profile-card [card]="cards()[0]" (swipe)="onSwipe(cards()[0], $event)" />
+        <p class="text-center text-xs opacity-60">{{ cards().length }} profile(s) remaining in current deck</p>
+      } @else {
+        <div class="card bg-base-100 border border-base-300 shadow p-10 text-center space-y-3">
+          <h3 class="text-lg font-bold">You've seen everyone matching your current filters!</h3>
+          <p class="text-sm opacity-70">Try expanding your distance or age range, or refresh to check new arrivals.</p>
+          <div>
+            <button type="button" class="btn btn-primary btn-sm" (click)="loadFeed()">Refresh Deck</button>
+          </div>
+        </div>
+      }
+    </div>
+  `
+})
+export class DiscoverFeedComponent implements OnInit {
+  private readonly api = inject(PortalApiService);
+  private readonly toast = inject(ToastService);
+
+  readonly cards = signal<DiscoveryCardDto[]>([]);
+  readonly loading = signal(false);
+  readonly showFilters = signal(false);
+
+  prefs: DiscoveryPreferencesDto = {
+    minAge: 18,
+    maxAge: 60,
+    preferredGender: 'Everyone',
+    maxDistanceKm: 500,
+    interestFilter: ''
+  };
+
+  ngOnInit(): void {
+    this.api.get<DiscoveryPreferencesDto>(ApiEndpoints.discovery.preferences).subscribe((res) => {
+      if (res.success && res.data) this.prefs = { ...res.data };
+      this.loadFeed();
+    });
+  }
+
+  savePreferencesAndReload(): void {
+    this.api.put<DiscoveryPreferencesDto>(ApiEndpoints.discovery.preferences, this.prefs).subscribe((res) => {
+      if (res.success) this.toast.success('Preferences saved.');
+      this.loadFeed();
+    });
+  }
+
+  loadFeed(): void {
+    this.loading.set(true);
+    this.api.get<PagedResult<DiscoveryCardDto>>(ApiEndpoints.discovery.feed, {
+      minAge: this.prefs.minAge,
+      maxAge: this.prefs.maxAge,
+      preferredGender: this.prefs.preferredGender,
+      maxDistanceKm: this.prefs.maxDistanceKm,
+      interestFilter: this.prefs.interestFilter || '',
+      page: 1,
+      pageSize: 20
+    }).subscribe((res) => {
+      this.loading.set(false);
+      if (res.success && res.data) this.cards.set(res.data.items);
+    });
+  }
+
+  onSwipe(card: DiscoveryCardDto, action: 'Like' | 'SuperLike' | 'Pass'): void {
+    this.api.post<SwipeResultDto>(ApiEndpoints.matches.swipe, {
+      targetUserToken: card.encryptedUserId,
+      action
+    }).subscribe((res) => {
+      if (!res.success) {
+        this.toast.error(res.message || 'Swipe failed.');
+        return;
+      }
+      this.cards.update((list) => list.slice(1));
+      if (res.data?.isMatch) {
+        this.toast.success(res.data.message);
+      } else if (action !== 'Pass') {
+        this.toast.info(res.data?.message || 'Request sent.');
+      }
+    });
+  }
+}
