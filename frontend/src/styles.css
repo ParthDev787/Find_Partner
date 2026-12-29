@@ -1,0 +1,9 @@
+@import "tailwindcss";
+@plugin "daisyui" {
+  themes: all;
+  exclude: rootscrollgutter;
+}
+
+body {
+  min-height: 100vh;
+}
