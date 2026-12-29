@@ -17,6 +17,7 @@ public sealed class AdminAccessService(
     RoleManager<AppRole> roleManager,
     IApiAccessControlService accessControl,
     MediaStorageService mediaStorage,
+    AuditChainService auditChain,
     ITokenStore tokenStore,
     IConfiguration config) : FeatureServiceBase(tokenStore, config)
 {
@@ -227,5 +228,176 @@ public sealed class AdminAccessService(
         db.Photos.Remove(photo);
         await db.SaveChangesAsync();
         return ApiResult<bool>.Ok(true, "Photo rejected and removed.");
+    }
+
+    private static readonly string[] ValidStages = ["Disabled", "Alpha", "Beta", "Live"];
+
+    public async Task<ApiResult<IReadOnlyList<FeatureFlagDto>>> GetAllFeaturesAsync()
+    {
+        var flags = await db.FeatureFlags.AsNoTracking()
+            .OrderBy(f => f.Name)
+            .ToListAsync();
+
+        return ApiResult<IReadOnlyList<FeatureFlagDto>>.Ok(flags.Select(f =>
+            new FeatureFlagDto(f.Key, f.Name, f.Description, f.Stage, f.UpdatedBy, f.UpdatedAtUtc)).ToList());
+    }
+
+    public async Task<ApiResult<FeatureFlagDto>> CreateFeatureAsync(CreateFeatureFlagRequest request)
+    {
+        var session = await GetSessionAsync();
+        var key = (request.Key ?? string.Empty).Trim().ToLowerInvariant().Replace(' ', '_');
+        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(request.Name))
+            return ApiResult<FeatureFlagDto>.Fail("ValidationError", "Feature key and name are required.");
+
+        var stage = ValidStages.FirstOrDefault(s => s.Equals(request.Stage?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? "Alpha";
+        if (await db.FeatureFlags.AnyAsync(f => f.Key == key))
+            return ApiResult<FeatureFlagDto>.Fail("FeatureExists", $"Feature '{key}' already exists.");
+
+        var flag = new FeatureFlag
+        {
+            Key = key,
+            Name = request.Name.Trim(),
+            Description = request.Description?.Trim() ?? string.Empty,
+            Stage = stage,
+            UpdatedBy = session?.Username ?? "admin",
+            UpdatedAtUtc = DateTime.UtcNow
+        };
+        db.FeatureFlags.Add(flag);
+        await db.SaveChangesAsync();
+
+        return ApiResult<FeatureFlagDto>.Ok(
+            new FeatureFlagDto(flag.Key, flag.Name, flag.Description, flag.Stage, flag.UpdatedBy, flag.UpdatedAtUtc),
+            $"Feature '{flag.Name}' created in {flag.Stage} stage.");
+    }
+
+    public async Task<ApiResult<FeatureFlagDto>> UpdateFeatureStageAsync(string key, UpdateFeatureFlagStageRequest request)
+    {
+        var session = await GetSessionAsync();
+        var cleanKey = (key ?? string.Empty).Trim().ToLowerInvariant();
+        var stage = ValidStages.FirstOrDefault(s => s.Equals(request.Stage?.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (stage is null)
+            return ApiResult<FeatureFlagDto>.Fail("InvalidStage", "Stage must be Disabled, Alpha, Beta, or Live.");
+
+        var flag = await db.FeatureFlags.FirstOrDefaultAsync(f => f.Key == cleanKey);
+        if (flag is null)
+            return ApiResult<FeatureFlagDto>.Fail("FeatureNotFound", $"Feature '{cleanKey}' was not found.");
+
+        flag.Stage = stage;
+        flag.UpdatedBy = session?.Username ?? "admin";
+        flag.UpdatedAtUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+
+        await auditChain.AppendAsync(
+            "Info", "Admin", "FeatureRollout",
+            session?.Username ?? "admin", "admin-portal", "PUT",
+            $"/api/admin/access/features/{cleanKey}/stage", 200, null,
+            $"Feature '{flag.Name}' moved to {stage}.");
+
+        var msg = stage switch
+        {
+            "Beta" => $"'{flag.Name}' approved for all users in BETA!",
+            "Live" => $"'{flag.Name}' launched LIVE for all users!",
+            "Alpha" => $"'{flag.Name}' set to ALPHA (Admin/Moderator preview only).",
+            _ => $"'{flag.Name}' disabled for all users."
+        };
+        return ApiResult<FeatureFlagDto>.Ok(
+            new FeatureFlagDto(flag.Key, flag.Name, flag.Description, flag.Stage, flag.UpdatedBy, flag.UpdatedAtUtc),
+            msg);
+    }
+
+    public async Task<ApiResult<IReadOnlyList<AuditLogDto>>> GetAuditLogsAsync(
+        string? level, string? source, string? search, int limit = 150)
+    {
+        var query = db.AuditLogs.AsNoTracking().AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(level) && !level.Equals("All", StringComparison.OrdinalIgnoreCase))
+            query = query.Where(l => l.Level == level);
+
+        if (!string.IsNullOrWhiteSpace(source) && !source.Equals("All", StringComparison.OrdinalIgnoreCase))
+            query = query.Where(l => l.Source == source);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLowerInvariant();
+            query = query.Where(l =>
+                l.Username.ToLower().Contains(term) ||
+                l.IpAddress.ToLower().Contains(term) ||
+                l.Path.ToLower().Contains(term) ||
+                l.Message.ToLower().Contains(term) ||
+                l.CorrelationId.ToLower().Contains(term));
+        }
+
+        var take = Math.Clamp(limit, 10, 500);
+        var rows = await query
+            .OrderByDescending(l => l.Id)
+            .Take(take)
+            .ToListAsync();
+
+        var dtos = rows.Select(l => new AuditLogDto(
+            l.Id, l.TimestampUtc, l.Level, l.Source, l.Category, l.Username, l.IpAddress,
+            l.Method, l.Path, l.StatusCode, l.CorrelationId, l.Message, l.PreviousHash, l.EntryHash)).ToList();
+
+        return ApiResult<IReadOnlyList<AuditLogDto>>.Ok(dtos);
+    }
+
+    public async Task<ApiResult<AuditChainVerificationDto>> VerifyAuditChainAsync()
+    {
+        var result = await auditChain.VerifyChainAsync();
+        return ApiResult<AuditChainVerificationDto>.Ok(result);
+    }
+
+    public async Task<ApiResult<AdminDashboardStatsDto>> GetDashboardStatsAsync()
+    {
+        var now = DateTime.UtcNow;
+        var activeNowCutoff = now.AddMinutes(-15);
+        var active24hCutoff = now.AddHours(-24);
+        var new7dCutoff = now.AddDays(-7);
+
+        var totalUsers = await db.Users.CountAsync();
+        var activeNowUsers = await db.Users.CountAsync(u => u.LastActiveUtc >= activeNowCutoff);
+        var activeLast24hUsers = await db.Users.CountAsync(u => u.LastActiveUtc >= active24hCutoff);
+        var newLast7DaysUsers = await db.Users.CountAsync(u => u.CreatedAtUtc >= new7dCutoff);
+        var verifiedUsers = await db.Profiles.CountAsync(p => p.IsVerified);
+
+        var goldUsers = await db.UserSubscriptions.CountAsync(s => s.PlanCode == "GOLD" && s.Status == "Active");
+        var plusUsers = await db.UserSubscriptions.CountAsync(s => s.PlanCode == "PLUS" && s.Status == "Active");
+        var freeUsers = Math.Max(0, totalUsers - goldUsers - plusUsers);
+
+        var totalMatches = await db.Matches.CountAsync();
+        var totalMessages = await db.ChatMessages.CountAsync();
+        var totalReports = await db.SafetyReports.CountAsync();
+        var pendingReports = await db.SafetyReports.CountAsync(r => r.Status == "Pending");
+        var pendingPhotos = await db.Photos.IgnoreQueryFilters().CountAsync(p => !p.IsApproved);
+        var feedbackCount = await db.IssueReports.CountAsync();
+
+        var alphaFeatures = await db.FeatureFlags.CountAsync(f => f.Stage == "Alpha");
+        var betaFeatures = await db.FeatureFlags.CountAsync(f => f.Stage == "Beta");
+        var liveFeatures = await db.FeatureFlags.CountAsync(f => f.Stage == "Live");
+
+        var chain = await auditChain.VerifyChainAsync();
+        var recentErrorCount = await db.AuditLogs.CountAsync(l =>
+            (l.Level == "Error" || l.Level == "Security") && l.TimestampUtc >= active24hCutoff);
+
+        return ApiResult<AdminDashboardStatsDto>.Ok(new AdminDashboardStatsDto(
+            totalUsers,
+            activeNowUsers,
+            activeLast24hUsers,
+            verifiedUsers,
+            newLast7DaysUsers,
+            freeUsers,
+            plusUsers,
+            goldUsers,
+            totalMatches,
+            totalMessages,
+            pendingReports,
+            totalReports,
+            pendingPhotos,
+            feedbackCount,
+            alphaFeatures,
+            betaFeatures,
+            liveFeatures,
+            chain.TotalBlocks,
+            chain.IsValid,
+            recentErrorCount));
     }
 }

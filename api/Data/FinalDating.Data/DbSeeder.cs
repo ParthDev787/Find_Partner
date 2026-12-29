@@ -38,7 +38,39 @@ public static class DbSeeder
         await SeedRolesAsync(roleManager);
         await SeedPermissionsAsync(db, registry);
         await SeedSubscriptionPlansAsync(db);
+        await SeedFeatureFlagsAsync(db);
         await SeedUsersAndSocialGraphAsync(db, userManager);
+    }
+
+    private static async Task SeedFeatureFlagsAsync(FinalDatingDbContext db)
+    {
+        var defaults = new[]
+        {
+            new FeatureFlag
+            {
+                Key = "nearby_map",
+                Name = "Nearby Radar Map",
+                Description = "Interactive radius radar map showing nearby members around you.",
+                Stage = "Alpha",
+                UpdatedBy = "system"
+            },
+            new FeatureFlag
+            {
+                Key = "live_cams",
+                Name = "Live Cams & Video Lounge",
+                Description = "Online verified members lounge for upcoming WebRTC video dates.",
+                Stage = "Beta",
+                UpdatedBy = "system"
+            }
+        };
+
+        foreach (var flag in defaults)
+        {
+            if (!await db.FeatureFlags.AnyAsync(f => f.Key == flag.Key))
+                db.FeatureFlags.Add(flag);
+        }
+
+        await db.SaveChangesAsync();
     }
 
     private static async Task SeedRolesAsync(RoleManager<AppRole> roleManager)

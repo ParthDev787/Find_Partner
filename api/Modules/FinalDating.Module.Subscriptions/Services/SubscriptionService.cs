@@ -15,18 +15,19 @@ public sealed class SubscriptionService(
 {
     public async Task<ApiResult<IReadOnlyList<SubscriptionPlanDto>>> GetPlansAsync()
     {
-        var rows = await db.SubscriptionPlans.AsNoTracking()
-            .OrderBy(p => p.MonthlyPrice)
-            .ToListAsync();
+        var rows = await db.SubscriptionPlans.AsNoTracking().ToListAsync();
 
-        var plans = rows.Select(p => new SubscriptionPlanDto(
-            p.Code,
-            p.Name,
-            p.MonthlyPrice,
-            p.DailyLikesLimit,
-            p.SuperLikesPerWeek,
-            p.SeeWhoLikedYou,
-            JsonSerializer.Deserialize<List<string>>(p.FeaturesJson) ?? [])).ToList();
+        var plans = rows
+            .OrderBy(p => p.MonthlyPrice)
+            .Select(p => new SubscriptionPlanDto(
+                p.Code,
+                p.Name,
+                p.MonthlyPrice,
+                p.DailyLikesLimit,
+                p.SuperLikesPerWeek,
+                p.SeeWhoLikedYou,
+                JsonSerializer.Deserialize<List<string>>(p.FeaturesJson) ?? []))
+            .ToList();
 
         return ApiResult<IReadOnlyList<SubscriptionPlanDto>>.Ok(plans);
     }

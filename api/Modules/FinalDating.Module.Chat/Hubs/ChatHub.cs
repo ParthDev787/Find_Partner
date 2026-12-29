@@ -1,11 +1,13 @@
 using FinalDating.Core.Auth;
+using FinalDating.Core.Common;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Configuration;
 
 namespace FinalDating.Module.Chat.Hubs;
 
 [Authorize]
-public sealed class ChatHub : Hub
+public sealed class ChatHub(IConfiguration config) : Hub
 {
     public override async Task OnConnectedAsync()
     {
@@ -18,23 +20,35 @@ public sealed class ChatHub : Hub
 
     public async Task JoinConversation(string encryptedConversationId)
     {
-        if (!string.IsNullOrWhiteSpace(encryptedConversationId))
-            await Groups.AddToGroupAsync(Context.ConnectionId, $"conv-{encryptedConversationId}");
+        if (TryResolveGroupName(encryptedConversationId, out var groupName))
+            await Groups.AddToGroupAsync(Context.ConnectionId, groupName);
     }
 
     public async Task LeaveConversation(string encryptedConversationId)
     {
-        if (!string.IsNullOrWhiteSpace(encryptedConversationId))
-            await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"conv-{encryptedConversationId}");
+        if (TryResolveGroupName(encryptedConversationId, out var groupName))
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, groupName);
     }
 
     public async Task Typing(string encryptedConversationId, bool isTyping)
     {
         var username = Context.User?.Identity?.Name ?? "Partner";
-        if (!string.IsNullOrWhiteSpace(encryptedConversationId))
+        if (TryResolveGroupName(encryptedConversationId, out var groupName))
         {
-            await Clients.OthersInGroup($"conv-{encryptedConversationId}")
+            await Clients.OthersInGroup(groupName)
                 .SendAsync("TypingState", new { encryptedConversationId, username, isTyping });
         }
+    }
+
+    private bool TryResolveGroupName(string encryptedConversationId, out string groupName)
+    {
+        groupName = string.Empty;
+        if (string.IsNullOrWhiteSpace(encryptedConversationId)) return false;
+
+        if (!UrlTokenProtector.TryDecryptGuid(encryptedConversationId, out var convGuid, config["UrlToken:Secret"]))
+            return false;
+
+        groupName = $"conv-{convGuid:N}";
+        return true;
     }
 }
