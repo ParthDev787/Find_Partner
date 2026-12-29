@@ -1,6 +1,6 @@
-import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Subscription } from 'rxjs';
+import { Subscription, firstValueFrom } from 'rxjs';
 import { ApiEndpoints } from '../../core/api-client/api-endpoints';
 import { PagedResult } from '../../core/api-client/api-result.model';
 import { PortalApiService } from '../../core/api-client/portal-api.service';
@@ -8,6 +8,7 @@ import { AuthStore } from '../../core/auth/auth.store';
 import { ChatMessageDto, ConversationSummaryDto } from '../../core/models/api.models';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { CryptoService } from '../../core/services/crypto.service';
+import { MemberActivityService } from '../../core/services/member-activity.service';
 import { RealtimeService } from '../../core/services/realtime.service';
 import { ToastService } from '../../core/services/toast.service';
 
@@ -21,14 +22,16 @@ interface DisplayChatMessage extends ChatMessageDto {
   standalone: true,
   imports: [FormsModule],
   template: `
-    <div class="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-4 h-[calc(100vh-8.5rem)]">
-      <!-- Conversations List -->
-      <div class="card bg-base-100 border border-base-300 shadow overflow-hidden flex flex-col">
-        <div class="p-3 border-b border-base-300 font-bold flex justify-between items-center">
+    <div class="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-4 h-[calc(100vh-9.5rem)] md:h-[calc(100vh-6.25rem)]">
+      <!-- Conversations List (hidden on mobile when a conversation is open) -->
+      <div class="card bg-base-100 border border-base-300 shadow overflow-hidden flex flex-col"
+           [class.hidden]="!!selected()"
+           [class.md:flex]="true">
+        <div class="p-3 border-b border-base-300 font-bold flex justify-between items-center shrink-0">
           <span>Conversations</span>
           <span class="badge badge-primary badge-sm">{{ conversations().length }}</span>
         </div>
-        <div class="overflow-y-auto flex-1 divide-y divide-base-200">
+        <div class="overflow-y-auto flex-1 divide-y divide-base-200 sleek-scroll">
           @for (c of conversations(); track c.encryptedConversationId) {
             <button type="button"
                     class="w-full text-left p-3 hover:bg-base-200 flex items-center gap-3 transition"
@@ -55,11 +58,19 @@ interface DisplayChatMessage extends ChatMessageDto {
         </div>
       </div>
 
-      <!-- Active Chat Panel -->
-      <div class="md:col-span-2 card bg-base-100 border border-base-300 shadow overflow-hidden flex flex-col">
+      <!-- Active Chat Panel (full-screen on mobile when selected) -->
+      <div class="md:col-span-2 card bg-base-100 border border-base-300 shadow overflow-hidden flex flex-col"
+           [class.hidden]="!selected()"
+           [class.md:flex]="true">
         @if (selected(); as conv) {
-          <div class="p-3 border-b border-base-300 flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2.5">
+          <div class="p-2.5 sm:p-3 border-b border-base-300 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div class="flex items-center gap-2">
+              <button type="button"
+                      aria-label="Back to conversations"
+                      (click)="selected.set(null)"
+                      class="btn btn-square btn-xs md:hidden bg-base-100 border border-base-content/30">
+                ←
+              </button>
               <div class="avatar" [class.online]="conv.partnerIsOnline">
                 <div class="w-9 rounded-full">
                   <img [src]="conv.partnerAvatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200'" />
@@ -84,7 +95,7 @@ interface DisplayChatMessage extends ChatMessageDto {
             </div>
           </div>
 
-          <div class="flex-1 overflow-y-auto p-4 space-y-2.5 bg-base-200/40">
+          <div #messageScroll class="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5 bg-base-200/40 sleek-scroll">
             @if (hasMorePages()) {
               <div class="text-center">
                 <button type="button" class="btn btn-xs btn-ghost" (click)="loadOlder()">Load older messages</button>
@@ -119,8 +130,8 @@ interface DisplayChatMessage extends ChatMessageDto {
                    [(ngModel)]="draft" name="draft"
                    (input)="onTyping()"
                    [placeholder]="useE2ee() ? 'Write an end-to-end encrypted message...' : 'Write a message...'" />
-            <button type="submit" class="btn btn-primary btn-sm" [disabled]="sending() || !draft.trim()">
-              Send
+            <button type="submit" class="btn btn-primary btn-sm" [disabled]="!draft.trim()">
+              {{ sending() ? 'Sending...' : 'Send' }}
             </button>
           </form>
         } @else {
@@ -130,6 +141,71 @@ interface DisplayChatMessage extends ChatMessageDto {
         }
       </div>
     </div>
+
+    <!-- Report User Modal -->
+    @if (reportTarget(); as target) {
+      <div class="modal modal-open z-50" (click)="closeReportModal()">
+        <div class="modal-box max-w-md space-y-4" (click)="$event.stopPropagation()">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="font-extrabold text-lg">Report {{ target.partnerName }}</h3>
+              <p class="text-xs opacity-70 mt-0.5">Select what issue occurred. Our safety team will review this privately.</p>
+            </div>
+            <button type="button" class="btn btn-sm btn-circle btn-ghost" (click)="closeReportModal()">✕</button>
+          </div>
+
+          <form class="space-y-3" (ngSubmit)="submitChatReport()">
+            <div>
+              <label class="label py-1"><span class="label-text text-xs font-bold">What is the issue?</span></label>
+              <select class="select select-bordered select-sm w-full"
+                      [(ngModel)]="reportForm.category" name="reportCategory" required>
+                @for (cat of reportCategories; track cat.value) {
+                  <option [value]="cat.value">{{ cat.label }}</option>
+                }
+              </select>
+            </div>
+
+            @if (reportForm.category === 'Other') {
+              <div>
+                <label class="label py-1">
+                  <span class="label-text text-xs font-bold">Specify the issue <span class="text-error">*</span></span>
+                </label>
+                <input class="input input-bordered input-sm w-full"
+                       [(ngModel)]="reportForm.otherIssue" name="otherIssue"
+                       placeholder="e.g. Underage profile, offensive bio, external links..."
+                       maxlength="120" required />
+              </div>
+            }
+
+            <div>
+              <label class="label py-1">
+                <span class="label-text text-xs font-bold">
+                  Description @if (reportForm.category === 'Other') { <span class="text-error">*</span> } @else { <span class="opacity-60 font-normal">(optional)</span> }
+                </span>
+              </label>
+              <textarea class="textarea textarea-bordered w-full h-24 text-sm"
+                        [(ngModel)]="reportForm.details" name="reportDetails"
+                        placeholder="Describe what happened so moderators can review accurately..."
+                        maxlength="1000"
+                        [required]="reportForm.category === 'Other'"></textarea>
+            </div>
+
+            @if (reportError()) {
+              <p class="text-xs font-semibold text-error">{{ reportError() }}</p>
+            }
+
+            <div class="modal-action pt-1">
+              <button type="button" class="btn btn-ghost btn-sm" [disabled]="submittingReport()" (click)="closeReportModal()">
+                Cancel
+              </button>
+              <button type="submit" class="btn btn-warning btn-sm" [disabled]="submittingReport()">
+                {{ submittingReport() ? 'Submitting...' : 'Submit Report' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    }
   `
 })
 export class ChatInboxComponent implements OnInit, OnDestroy {
@@ -139,6 +215,7 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
   private readonly realtime = inject(RealtimeService);
   private readonly toast = inject(ToastService);
   private readonly confirm = inject(ConfirmDialogService);
+  private readonly activity = inject(MemberActivityService);
 
   readonly conversations = signal<ConversationSummaryDto[]>([]);
   readonly selected = signal<ConversationSummaryDto | null>(null);
@@ -149,9 +226,30 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
   readonly page = signal(1);
   readonly totalMessages = signal(0);
 
+  readonly reportTarget = signal<ConversationSummaryDto | null>(null);
+  readonly submittingReport = signal(false);
+  readonly reportError = signal('');
+
+  readonly reportCategories = [
+    { value: 'Harassment', label: 'Harassment or bullying' },
+    { value: 'Spam', label: 'Spam or scam' },
+    { value: 'FakeProfile', label: 'Fake profile / impersonation' },
+    { value: 'Inappropriate', label: 'Inappropriate content' },
+    { value: 'HateSpeech', label: 'Hate speech or threats' },
+    { value: 'Other', label: 'Other (specify issue)' }
+  ];
+
+  reportForm = { category: 'Harassment', otherIssue: '', details: '' };
+
+  @ViewChild('messageScroll') private messageScroll?: ElementRef<HTMLDivElement>;
+
   draft = '';
   private subs: Subscription[] = [];
   private typingTimeout?: ReturnType<typeof setTimeout>;
+  private refreshConvsTimer?: ReturnType<typeof setTimeout>;
+  private sendChain: Promise<void> = Promise.resolve();
+  private inFlightSends = 0;
+  private readonly seenKeys = new Set<string>();
 
   ngOnInit(): void {
     this.loadConversations();
@@ -159,20 +257,31 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
     this.subs.push(
       this.realtime.message$.subscribe(async (msg) => {
         const conv = this.selected();
-        if (conv && msg.encryptedConversationId === conv.encryptedConversationId) {
+        const isFromActivePartner =
+          !!conv &&
+          msg.senderUsername.toLowerCase() === conv.partnerUsername.toLowerCase() &&
+          !msg.isOwnMessage;
+
+        if (conv && isFromActivePartner) {
           const decoded = await this.decodeMessage(msg, conv);
-          this.messages.update((list) => [...list, decoded]);
+          this.appendUniqueMessage(decoded);
+          this.scrollToBottom();
           this.api.post(ApiEndpoints.chat.read(conv.encryptedConversationId)).subscribe();
         }
-        this.loadConversations();
+        this.scheduleConversationsRefresh();
       }),
       this.realtime.typing$.subscribe((ev) => {
-        if (ev.encryptedConversationId === this.selected()?.encryptedConversationId) {
+        const conv = this.selected();
+        if (conv && ev.username.toLowerCase() === conv.partnerUsername.toLowerCase()) {
           this.partnerTyping.set(ev.isTyping);
         }
       }),
       this.realtime.read$.subscribe((ev) => {
-        if (ev.encryptedConversationId === this.selected()?.encryptedConversationId) {
+        const conv = this.selected();
+        const matchesActive =
+          !!conv &&
+          (!ev.readerUsername || ev.readerUsername.toLowerCase() === conv.partnerUsername.toLowerCase());
+        if (matchesActive) {
           this.messages.update((list) => list.map((m) => (m.isOwnMessage ? { ...m, isRead: true } : m)));
         }
       })
@@ -181,6 +290,33 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.subs.forEach((s) => s.unsubscribe());
+    clearTimeout(this.typingTimeout);
+    clearTimeout(this.refreshConvsTimer);
+    const active = this.selected();
+    if (active) this.realtime.leaveConversation(active.encryptedConversationId);
+  }
+
+  private scheduleConversationsRefresh(): void {
+    clearTimeout(this.refreshConvsTimer);
+    this.refreshConvsTimer = setTimeout(() => this.loadConversations(), 300);
+  }
+
+  private messageKey(m: ChatMessageDto): string {
+    return `${m.senderUsername.toLowerCase()}|${m.sequence}|${m.sentAtUtc}|${m.ciphertext || m.body}`;
+  }
+
+  private appendUniqueMessage(m: DisplayChatMessage): void {
+    const key = this.messageKey(m);
+    if (this.seenKeys.has(key)) return;
+    this.seenKeys.add(key);
+    this.messages.update((list) => [...list, m]);
+  }
+
+  private scrollToBottom(): void {
+    setTimeout(() => {
+      const el = this.messageScroll?.nativeElement;
+      if (el) el.scrollTop = el.scrollHeight;
+    }, 0);
   }
 
   hasMorePages(): boolean {
@@ -197,8 +333,14 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
   }
 
   selectConversation(conv: ConversationSummaryDto): void {
+    const prev = this.selected();
+    if (prev && prev.encryptedConversationId !== conv.encryptedConversationId) {
+      this.realtime.leaveConversation(prev.encryptedConversationId);
+    }
     this.selected.set(conv);
+    this.partnerTyping.set(false);
     this.page.set(1);
+    this.seenKeys.clear();
     this.messages.set([]);
     this.realtime.joinConversation(conv.encryptedConversationId);
     this.fetchMessages(conv, 1, false);
@@ -220,7 +362,21 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
       if (!res.success || !res.data) return;
       this.totalMessages.set(res.data.totalCount);
       const decoded = await Promise.all(res.data.items.map((m) => this.decodeMessage(m, conv)));
-      this.messages.update((existing) => (prepend ? [...decoded, ...existing] : decoded));
+      if (prepend) {
+        const fresh = decoded.filter((m) => {
+          const k = this.messageKey(m);
+          if (this.seenKeys.has(k)) return false;
+          this.seenKeys.add(k);
+          return true;
+        });
+        this.messages.update((existing) => [...fresh, ...existing]);
+      } else {
+        this.seenKeys.clear();
+        decoded.forEach((m) => this.seenKeys.add(this.messageKey(m)));
+        this.messages.set(decoded);
+        this.scrollToBottom();
+      }
+      this.activity.refreshUnreadCount();
     });
   }
 
@@ -232,36 +388,49 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
     this.typingTimeout = setTimeout(() => this.realtime.sendTyping(conv.encryptedConversationId, false), 1500);
   }
 
-  async send(): Promise<void> {
+  send(): void {
     const conv = this.selected();
     const text = this.draft.trim();
     if (!conv || !text) return;
 
+    // Clear input immediately so rapid back-to-back messages never feel blocked or dropped
+    this.draft = '';
+    this.realtime.sendTyping(conv.encryptedConversationId, false);
+    this.inFlightSends++;
     this.sending.set(true);
-    let bodyPayload: Record<string, unknown> = { body: text, isEncrypted: false };
 
-    if (this.useE2ee()) {
+    // Serialize sends per client so order & E2EE sequence counters stay strictly monotonic
+    this.sendChain = this.sendChain.then(async () => {
       try {
-        const enc = await this.crypto.lockMessage(conv.encryptedPartnerId, conv.partnerUsername, text);
-        bodyPayload = { body: '', isEncrypted: true, ...enc };
-      } catch (err) {
-        this.toast.warning((err as Error).message + ' Sending standard SignalR message instead.');
-      }
-    }
+        let bodyPayload: Record<string, unknown> = { body: text, isEncrypted: false };
 
-    this.api.post<ChatMessageDto>(ApiEndpoints.chat.messages(conv.encryptedConversationId), bodyPayload)
-      .subscribe(async (res) => {
-        this.sending.set(false);
+        if (this.useE2ee()) {
+          try {
+            const enc = await this.crypto.lockMessage(conv.encryptedPartnerId, conv.partnerUsername, text);
+            bodyPayload = { body: '', isEncrypted: true, ...enc };
+          } catch (err) {
+            this.toast.warning((err as Error).message + ' Sending standard SignalR message instead.');
+          }
+        }
+
+        const res = await firstValueFrom(
+          this.api.post<ChatMessageDto>(ApiEndpoints.chat.messages(conv.encryptedConversationId), bodyPayload)
+        );
         if (!res.success || !res.data) {
           this.toast.error(res.message || 'Send failed.');
           return;
         }
-        this.draft = '';
-        this.realtime.sendTyping(conv.encryptedConversationId, false);
         const decoded = await this.decodeMessage(res.data, conv);
-        this.messages.update((list) => [...list, decoded]);
-        this.loadConversations();
-      });
+        if (this.selected()?.partnerUsername.toLowerCase() === conv.partnerUsername.toLowerCase()) {
+          this.appendUniqueMessage(decoded);
+          this.scrollToBottom();
+        }
+        this.scheduleConversationsRefresh();
+      } finally {
+        this.inFlightSends = Math.max(0, this.inFlightSends - 1);
+        this.sending.set(this.inFlightSends > 0);
+      }
+    });
   }
 
   async blockPartner(conv: ConversationSummaryDto): Promise<void> {
@@ -278,13 +447,54 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
   }
 
   reportPartner(conv: ConversationSummaryDto): void {
+    this.reportTarget.set(conv);
+    this.reportError.set('');
+    this.reportForm = { category: 'Harassment', otherIssue: '', details: '' };
+  }
+
+  closeReportModal(): void {
+    if (this.submittingReport()) return;
+    this.reportTarget.set(null);
+    this.reportError.set('');
+  }
+
+  submitChatReport(): void {
+    const conv = this.reportTarget();
+    if (!conv) return;
+
+    const isOther = this.reportForm.category === 'Other';
+    const otherText = this.reportForm.otherIssue.trim();
+    const detailsText = this.reportForm.details.trim();
+
+    if (isOther && !otherText) {
+      this.reportError.set('Please tell us what the issue is.');
+      return;
+    }
+    if (isOther && !detailsText) {
+      this.reportError.set('Please add a short description of the issue.');
+      return;
+    }
+
+    const selectedLabel =
+      this.reportCategories.find((c) => c.value === this.reportForm.category)?.label || this.reportForm.category;
+    const reason = isOther ? otherText : selectedLabel;
+
+    this.reportError.set('');
+    this.submittingReport.set(true);
+
     this.api.post(ApiEndpoints.safety.reports, {
       reportedUserToken: conv.encryptedPartnerId,
-      category: 'Harassment',
-      reason: 'Reported from active chat'
+      category: this.reportForm.category,
+      reason,
+      details: detailsText || null
     }).subscribe((r) => {
-      if (r.success) this.toast.success('Safety report filed for moderator review.');
-      else this.toast.error(r.message || 'Could not report.');
+      this.submittingReport.set(false);
+      if (r.success) {
+        this.toast.success('Safety report filed for moderator review.');
+        this.reportTarget.set(null);
+      } else {
+        this.reportError.set(r.message || 'Could not submit report.');
+      }
     });
   }
 

@@ -13,6 +13,7 @@ export class AuthStore {
   readonly refreshToken = computed(() => this.state()?.refreshToken ?? '');
   readonly username = computed(() => this.state()?.username ?? '');
   readonly fullName = computed(() => this.state()?.fullName ?? '');
+  readonly email = computed(() => this.state()?.email ?? '');
   readonly avatarUrl = computed(() => this.state()?.avatarUrl ?? '');
   readonly encryptedUserId = computed(() => this.state()?.encryptedUserId ?? '');
   readonly roles = computed(() => this.state()?.roles ?? []);

@@ -15,6 +15,13 @@ export const adminGuard: CanActivateFn = () => {
   return store.isModerator() ? true : router.createUrlTree(['/not-authorized']);
 };
 
+export const defaultLandingGuard: CanActivateFn = () => {
+  const store = inject(AuthStore);
+  const router = inject(Router);
+  if (!store.isAuthenticated()) return router.createUrlTree(['/auth/login']);
+  return router.createUrlTree([store.isModerator() ? '/admin' : '/discover']);
+};
+
 export const permissionGuard = (permissionCode: string): CanActivateFn => () => {
   const store = inject(AuthStore);
   const router = inject(Router);

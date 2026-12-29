@@ -5,18 +5,18 @@ import { PortalApiService } from '../../core/api-client/portal-api.service';
 import { PagedResult } from '../../core/api-client/api-result.model';
 import { DiscoveryCardDto, DiscoveryPreferencesDto, SwipeResultDto } from '../../core/models/api.models';
 import { ToastService } from '../../core/services/toast.service';
-import { ProfileCardComponent } from '../../shared-ui/components/profile-card.component';
+import { SwipeActionType, SwipeDeckComponent } from './components/swipe-deck.component';
 
 @Component({
   selector: 'app-discover-feed',
   standalone: true,
-  imports: [FormsModule, ProfileCardComponent],
+  imports: [FormsModule, SwipeDeckComponent],
   template: `
-    <div class="max-w-4xl mx-auto space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="max-w-4xl mx-auto space-y-3 sm:space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 class="text-2xl font-bold">Discover People</h1>
-          <p class="text-sm opacity-70">Swipe through compatible profiles near you</p>
+          <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">Discover People</h1>
+          <p class="text-xs sm:text-sm opacity-70">Swipe through compatible profiles near you</p>
         </div>
         <button type="button" class="btn btn-outline btn-sm" (click)="showFilters.set(!showFilters())">
           🎚️ Filters
@@ -24,18 +24,18 @@ import { ProfileCardComponent } from '../../shared-ui/components/profile-card.co
       </div>
 
       @if (showFilters()) {
-        <div class="card bg-base-100 border border-base-300 shadow p-4">
-          <div class="grid grid-cols-2 md:grid-cols-5 gap-3 items-end">
+        <div class="card bg-base-100 border border-base-300 shadow p-3 sm:p-4">
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3 items-end">
             <div>
-              <label class="label"><span class="label-text text-xs">Min Age</span></label>
+              <label class="label"><span class="label-text text-xs font-bold">Min Age</span></label>
               <input type="number" min="18" max="99" class="input input-bordered input-sm w-full" [(ngModel)]="prefs.minAge" />
             </div>
             <div>
-              <label class="label"><span class="label-text text-xs">Max Age</span></label>
+              <label class="label"><span class="label-text text-xs font-bold">Max Age</span></label>
               <input type="number" min="18" max="99" class="input input-bordered input-sm w-full" [(ngModel)]="prefs.maxAge" />
             </div>
             <div>
-              <label class="label"><span class="label-text text-xs">Show Me</span></label>
+              <label class="label"><span class="label-text text-xs font-bold">Show Me</span></label>
               <select class="select select-bordered select-sm w-full" [(ngModel)]="prefs.preferredGender">
                 <option value="Everyone">Everyone</option>
                 <option value="Female">Female</option>
@@ -44,10 +44,11 @@ import { ProfileCardComponent } from '../../shared-ui/components/profile-card.co
               </select>
             </div>
             <div>
-              <label class="label"><span class="label-text text-xs">Max Distance (km)</span></label>
+              <label class="label"><span class="label-text text-xs font-bold">Max Distance (km)</span></label>
               <input type="number" min="5" max="20000" class="input input-bordered input-sm w-full" [(ngModel)]="prefs.maxDistanceKm" />
             </div>
             <button type="button" class="btn btn-primary btn-sm" (click)="savePreferencesAndReload()">Apply</button>
+            <button type="button" class="btn btn-outline btn-sm" (click)="clearFilters()">Clear Filters</button>
           </div>
         </div>
       }
@@ -55,14 +56,15 @@ import { ProfileCardComponent } from '../../shared-ui/components/profile-card.co
       @if (loading()) {
         <div class="flex justify-center py-16"><span class="loading loading-spinner loading-lg text-primary"></span></div>
       } @else if (cards().length > 0) {
-        <app-profile-card [card]="cards()[0]" (swipe)="onSwipe(cards()[0], $event)" />
+        <app-swipe-deck [cards]="cards()" (swiped)="onSwipe(cards()[0], $event)" />
         <p class="text-center text-xs opacity-60">{{ cards().length }} profile(s) remaining in current deck</p>
       } @else {
         <div class="card bg-base-100 border border-base-300 shadow p-10 text-center space-y-3">
           <h3 class="text-lg font-bold">You've seen everyone matching your current filters!</h3>
           <p class="text-sm opacity-70">Try expanding your distance or age range, or refresh to check new arrivals.</p>
-          <div>
+          <div class="flex flex-wrap justify-center gap-2">
             <button type="button" class="btn btn-primary btn-sm" (click)="loadFeed()">Refresh Deck</button>
+            <button type="button" class="btn btn-outline btn-sm" (click)="clearFilters()">Clear Filters</button>
           </div>
         </div>
       }
@@ -99,6 +101,20 @@ export class DiscoverFeedComponent implements OnInit {
     });
   }
 
+  clearFilters(): void {
+    this.prefs = {
+      minAge: 18,
+      maxAge: 60,
+      preferredGender: 'Everyone',
+      maxDistanceKm: 500,
+      interestFilter: ''
+    };
+    this.api.put<DiscoveryPreferencesDto>(ApiEndpoints.discovery.preferences, this.prefs).subscribe(() => {
+      this.toast.info('Filters cleared.');
+      this.loadFeed();
+    });
+  }
+
   loadFeed(): void {
     this.loading.set(true);
     this.api.get<PagedResult<DiscoveryCardDto>>(ApiEndpoints.discovery.feed, {
@@ -115,7 +131,7 @@ export class DiscoverFeedComponent implements OnInit {
     });
   }
 
-  onSwipe(card: DiscoveryCardDto, action: 'Like' | 'SuperLike' | 'Pass'): void {
+  onSwipe(card: DiscoveryCardDto, action: SwipeActionType): void {
     this.api.post<SwipeResultDto>(ApiEndpoints.matches.swipe, {
       targetUserToken: card.encryptedUserId,
       action

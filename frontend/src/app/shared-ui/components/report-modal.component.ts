@@ -12,9 +12,12 @@ import { ToastService } from '../../core/services/toast.service';
   imports: [FormsModule],
   template: `
     <button type="button"
-            class="btn btn-primary btn-sm rounded-full shadow-xl fixed bottom-20 md:bottom-5 right-5 z-40"
+            aria-label="Report Issue"
+            title="Report Issue or Feedback"
+            class="btn btn-primary btn-sm rounded-full shadow-xl fixed bottom-20 md:bottom-5 right-3 md:right-5 z-30 px-2.5 md:px-3.5"
             (click)="open.set(true)">
-      🐞 Report Issue
+      <span>🐞</span>
+      <span class="hidden md:inline">Report Issue</span>
     </button>
 
     @if (open()) {

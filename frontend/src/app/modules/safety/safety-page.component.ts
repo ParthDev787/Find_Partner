@@ -23,13 +23,25 @@ import { ToastService } from '../../core/services/toast.service';
             }
           </select>
           <select class="select select-bordered select-sm w-full" [(ngModel)]="form.category">
-            <option value="Harassment">Harassment</option>
+            <option value="Harassment">Harassment or bullying</option>
             <option value="Spam">Spam / Scam</option>
             <option value="FakeProfile">Fake Profile</option>
             <option value="Inappropriate">Inappropriate Content</option>
+            <option value="HateSpeech">Hate Speech or Threats</option>
+            <option value="Other">Other (specify issue)</option>
           </select>
-          <input class="input input-bordered input-sm w-full" [(ngModel)]="form.reason" placeholder="Short reason" />
-          <textarea class="textarea textarea-bordered w-full h-20" [(ngModel)]="form.details" placeholder="Additional details..."></textarea>
+          @if (form.category === 'Other') {
+            <input class="input input-bordered input-sm w-full"
+                   [(ngModel)]="form.otherIssue"
+                   placeholder="What is the issue? (required)" />
+          } @else {
+            <input class="input input-bordered input-sm w-full"
+                   [(ngModel)]="form.reason"
+                   placeholder="Short reason (optional)" />
+          }
+          <textarea class="textarea textarea-bordered w-full h-24"
+                    [(ngModel)]="form.details"
+                    [placeholder]="form.category === 'Other' ? 'Description of what happened (required)...' : 'Description / additional details...'"></textarea>
           <button type="button" class="btn btn-warning btn-sm" (click)="submitReport()">Submit Safety Report</button>
         </div>
 
@@ -77,7 +89,7 @@ export class SafetyPageComponent implements OnInit {
   readonly blocks = signal<BlockedUserDto[]>([]);
   readonly myReports = signal<SafetyReportDto[]>([]);
 
-  form = { reportedUserToken: '', category: 'Harassment', reason: '', details: '' };
+  form = { reportedUserToken: '', category: 'Harassment', reason: '', otherIssue: '', details: '' };
 
   ngOnInit(): void {
     this.load();
@@ -90,14 +102,28 @@ export class SafetyPageComponent implements OnInit {
   }
 
   submitReport(): void {
-    if (!this.form.reportedUserToken || !this.form.reason.trim()) {
-      this.toast.warning('Select a matched member and provide a reason.');
+    const isOther = this.form.category === 'Other';
+    if (!this.form.reportedUserToken) {
+      this.toast.warning('Please select a matched member.');
       return;
     }
-    this.api.post(ApiEndpoints.safety.reports, this.form).subscribe((r) => {
+    if (isOther && (!this.form.otherIssue.trim() || !this.form.details.trim())) {
+      this.toast.warning('Please specify what the issue is and add a description.');
+      return;
+    }
+    const reason = isOther
+      ? this.form.otherIssue.trim()
+      : (this.form.reason.trim() || this.form.category);
+
+    this.api.post(ApiEndpoints.safety.reports, {
+      reportedUserToken: this.form.reportedUserToken,
+      category: this.form.category,
+      reason,
+      details: this.form.details.trim() || null
+    }).subscribe((r) => {
       if (r.success) {
         this.toast.success('Safety report submitted.');
-        this.form = { reportedUserToken: '', category: 'Harassment', reason: '', details: '' };
+        this.form = { reportedUserToken: '', category: 'Harassment', reason: '', otherIssue: '', details: '' };
         this.load();
       } else {
         this.toast.error(r.message || 'Failed.');

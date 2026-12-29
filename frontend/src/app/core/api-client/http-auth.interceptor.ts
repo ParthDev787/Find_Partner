@@ -8,6 +8,7 @@ import { ApiEnvelope } from './api-result.model';
 import { AuthStore } from '../auth/auth.store';
 import { AuthResponseDto } from '../models/api.models';
 import { LoggerService } from '../services/logger.service';
+import { ToastService } from '../services/toast.service';
 
 let refreshInProgress = false;
 
@@ -15,6 +16,7 @@ export const httpAuthInterceptor: HttpInterceptorFn = (req, next) => {
   const authStore = inject(AuthStore);
   const router = inject(Router);
   const logger = inject(LoggerService);
+  const toast = inject(ToastService);
   const httpBackend = inject(HttpBackend);
 
   const portal = req.url.startsWith(environment.adminApiBaseUrl)
@@ -64,8 +66,26 @@ export const httpAuthInterceptor: HttpInterceptorFn = (req, next) => {
         );
       }
 
-      if (err.status >= 500 && !req.url.includes('/api/logs')) {
-        logger.logError(`HTTP ${err.status} on ${req.url}: ${err.message}`, correlationId);
+      if (!req.url.includes('/api/logs')) {
+        if (err.status === 429) {
+          logger.logWarn(`HTTP 429 RateLimited on ${req.url}`, correlationId);
+          toast.warning('Too many requests. Please wait a moment and try again.');
+        } else if (err.status === 403 && !req.url.includes('/api/admin/')) {
+          logger.logWarn(`HTTP 403 Forbidden on ${req.url}`, correlationId);
+        } else if (err.status >= 500) {
+          logger.logError(`HTTP ${err.status} on ${req.url}: ${err.message}`, correlationId);
+          if (!req.url.includes('/api/admin/')) {
+            router.navigate(['/server-error'], {
+              state: {
+                message: err.error?.message || 'Our server encountered an unexpected error. Please try again.',
+                correlationId
+              }
+            });
+          }
+        } else if (err.status === 0 && !req.url.includes('/api/admin/')) {
+          logger.logError(`Network error (status 0) on ${req.url}`, correlationId);
+          toast.error('Cannot reach the server right now. Check your connection.');
+        }
       }
       return throwError(() => err);
     })
