@@ -1,0 +1,231 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using FinalDating.Core.ApiClient;
+using FinalDating.Core.Auth;
+using FinalDating.Core.Common;
+using FinalDating.Core.DTOs;
+using FinalDating.Data;
+using FinalDating.Data.Entities;
+using FinalDating.Shared.Services;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.IdentityModel.Tokens;
+
+namespace FinalDating.Module.Auth.Services;
+
+public sealed class AuthService(
+    UserManager<AppUser> userManager,
+    FinalDatingDbContext db,
+    ITokenStore tokenStore,
+    IApiAccessControlService accessControl,
+    IConfiguration config) : FeatureServiceBase(tokenStore, config)
+{
+    public async Task<ApiResult<UsernameAvailabilityDto>> CheckUsernameAsync(string? rawUsername)
+    {
+        var username = ValidationHelper.NormalizeUsername(rawUsername);
+        if (!ValidationHelper.IsValidUsername(username))
+        {
+            return ApiResult<UsernameAvailabilityDto>.Ok(new UsernameAvailabilityDto(
+                username, false, "Username must be 3–30 characters (letters, numbers, _ or .)."));
+        }
+
+        var exists = await userManager.FindByNameAsync(username) is not null;
+        return ApiResult<UsernameAvailabilityDto>.Ok(new UsernameAvailabilityDto(
+            username, !exists, exists ? "Username is already taken." : "Username is available!"));
+    }
+
+    public async Task<ApiResult<AuthResponseDto>> RegisterAsync(RegisterRequest request, HttpResponse? httpResponse = null)
+    {
+        var username = ValidationHelper.NormalizeUsername(request.Username);
+        var email = request.Email.Trim().ToLowerInvariant();
+
+        if (!ValidationHelper.IsValidUsername(username))
+            return ApiResult<AuthResponseDto>.Fail("InvalidUsername", "Username must be 3–30 chars (letters, numbers, '_' or '.').");
+
+        if (string.IsNullOrWhiteSpace(request.FullName) || string.IsNullOrWhiteSpace(email))
+            return ApiResult<AuthResponseDto>.Fail("ValidationError", "Full name and email are required.");
+
+        if (!ValidationHelper.IsValidAge(request.Age))
+            return ApiResult<AuthResponseDto>.Fail("InvalidAge", $"You must be between {ParameterPolicies.MinAllowedAge} and {ParameterPolicies.MaxAllowedAge} years old.");
+
+        if (!ValidationHelper.IsStrongPassword(request.Password))
+            return ApiResult<AuthResponseDto>.Fail("WeakPassword", "Password must be at least 8 characters with uppercase, lowercase, number, and symbol.");
+
+        if (await userManager.FindByNameAsync(username) is not null)
+            return ApiResult<AuthResponseDto>.Fail("UsernameExists", "This username is already taken.");
+
+        if (await userManager.FindByEmailAsync(email) is not null)
+            return ApiResult<AuthResponseDto>.Fail("EmailExists", "This email address is already registered.");
+
+        var user = new AppUser
+        {
+            UserName = username,
+            Email = email,
+            FullName = request.FullName.Trim(),
+            EmailConfirmed = true
+        };
+
+        var createResult = await userManager.CreateAsync(user, request.Password);
+        if (!createResult.Succeeded)
+            return ApiResult<AuthResponseDto>.Fail("RegisterFailed", string.Join(" ", createResult.Errors.Select(e => e.Description)));
+
+        await userManager.AddToRoleAsync(user, "Member");
+
+        var defaultAvatar = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=600";
+        var profile = new UserProfile
+        {
+            UserId = user.Id,
+            Age = request.Age,
+            Gender = string.IsNullOrWhiteSpace(request.Gender) ? "Other" : request.Gender.Trim(),
+            InterestedIn = string.IsNullOrWhiteSpace(request.InterestedIn) ? "Everyone" : request.InterestedIn.Trim(),
+            City = string.IsNullOrWhiteSpace(request.City) ? "Mumbai" : request.City.Trim(),
+            Country = string.IsNullOrWhiteSpace(request.Country) ? "India" : request.Country.Trim(),
+            AvatarUrl = defaultAvatar,
+            DiscoveryPreferredGender = string.IsNullOrWhiteSpace(request.InterestedIn) ? "Everyone" : request.InterestedIn.Trim()
+        };
+        profile.Photos.Add(new ProfilePhoto { UserId = user.Id, Url = defaultAvatar, IsMain = true, IsApproved = true });
+        db.Profiles.Add(profile);
+        db.UserSubscriptions.Add(new UserSubscription { UserId = user.Id, PlanCode = "FREE", Status = "Active" });
+        await db.SaveChangesAsync();
+
+        var response = await IssueTokensAsync(user, httpResponse);
+        return ApiResult<AuthResponseDto>.Ok(response, "Account created successfully.");
+    }
+
+    public async Task<ApiResult<AuthResponseDto>> LoginAsync(LoginRequest request, HttpResponse? httpResponse = null)
+    {
+        var input = request.Username.Trim();
+        if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(request.Password))
+            return ApiResult<AuthResponseDto>.Fail("ValidationError", "Username/email and password are required.");
+
+        var user = await userManager.FindByNameAsync(ValidationHelper.NormalizeUsername(input))
+                   ?? await userManager.FindByEmailAsync(input.ToLowerInvariant());
+
+        if (user is null || !await userManager.CheckPasswordAsync(user, request.Password))
+            return ApiResult<AuthResponseDto>.Fail("InvalidCredentials", "Invalid username or password.");
+
+        user.LastActiveUtc = DateTime.UtcNow;
+        var response = await IssueTokensAsync(user, httpResponse);
+        return ApiResult<AuthResponseDto>.Ok(response, "Signed in successfully.");
+    }
+
+    public async Task<ApiResult<AuthResponseDto>> RefreshAsync(string? bodyRefreshToken, HttpRequest? httpRequest, HttpResponse? httpResponse)
+    {
+        var token = !string.IsNullOrWhiteSpace(bodyRefreshToken)
+            ? bodyRefreshToken
+            : httpRequest?.Cookies["refreshToken"];
+
+        if (string.IsNullOrWhiteSpace(token))
+            return ApiResult<AuthResponseDto>.Fail("MissingRefreshToken", "Refresh token was not supplied.");
+
+        var user = await userManager.Users.FirstOrDefaultAsync(
+            u => u.RefreshToken == token && u.RefreshTokenExpiryUtc > DateTime.UtcNow);
+
+        if (user is null)
+            return ApiResult<AuthResponseDto>.Fail("InvalidRefreshToken", "Refresh token is invalid or expired.");
+
+        var response = await IssueTokensAsync(user, httpResponse);
+        return ApiResult<AuthResponseDto>.Ok(response, "Token refreshed.");
+    }
+
+    public async Task<ApiResult<bool>> LogoutAsync(HttpResponse? httpResponse)
+    {
+        var session = await GetSessionAsync();
+        if (session is not null)
+        {
+            await db.Users.Where(u => u.Id == session.UserId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(u => u.RefreshToken, (string?)null)
+                    .SetProperty(u => u.RefreshTokenExpiryUtc, (DateTime?)null));
+        }
+
+        httpResponse?.Cookies.Delete("refreshToken");
+        return ApiResult<bool>.Ok(true, "Logged out.");
+    }
+
+    public async Task<ApiResult<AuthResponseDto>> GetMeAsync()
+    {
+        var session = await GetSessionAsync();
+        if (session is null) return NoSession<AuthResponseDto>();
+
+        var user = await userManager.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == session.UserId);
+        if (user is null) return NoSession<AuthResponseDto>();
+
+        var avatar = await db.Profiles.AsNoTracking()
+            .Where(p => p.UserId == user.Id)
+            .Select(p => p.AvatarUrl)
+            .FirstOrDefaultAsync();
+
+        return ApiResult<AuthResponseDto>.Ok(new AuthResponseDto(
+            string.Empty,
+            string.Empty,
+            EncryptToken(user.PublicGuid),
+            user.UserName ?? string.Empty,
+            user.FullName,
+            user.Email ?? string.Empty,
+            avatar,
+            session.Roles,
+            session.Permissions,
+            DateTime.UtcNow));
+    }
+
+    private async Task<AuthResponseDto> IssueTokensAsync(AppUser user, HttpResponse? httpResponse)
+    {
+        var roles = (await userManager.GetRolesAsync(user)).ToList();
+        var permissions = await ((ApiAccessControlService)accessControl).GetEffectivePermissionsAsync(user.Id, roles);
+        var refreshToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
+        var refreshExpiry = DateTime.UtcNow.AddDays(ParameterPolicies.RefreshTokenDays);
+
+        user.RefreshToken = refreshToken;
+        user.RefreshTokenExpiryUtc = refreshExpiry;
+        await userManager.UpdateAsync(user);
+
+        httpResponse?.Cookies.Append("refreshToken", refreshToken, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Expires = refreshExpiry
+        });
+
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new(ClaimTypes.Name, user.UserName ?? string.Empty),
+            new("pub_guid", user.PublicGuid.ToString()),
+            new("full_name", user.FullName)
+        };
+        claims.AddRange(roles.Select(r => new Claim(ClaimTypes.Role, r)));
+
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Config?["Jwt:SigningKey"] ?? JwtDefaults.DefaultSigningKey));
+        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+        var expiresAt = DateTime.UtcNow.AddHours(6);
+
+        var jwt = new JwtSecurityToken(
+            issuer: Config?["Jwt:Issuer"] ?? JwtDefaults.DefaultIssuer,
+            audience: Config?["Jwt:Audience"] ?? JwtDefaults.DefaultAudience,
+            claims: claims,
+            expires: expiresAt,
+            signingCredentials: creds);
+
+        var avatar = await db.Profiles.AsNoTracking()
+            .Where(p => p.UserId == user.Id)
+            .Select(p => p.AvatarUrl)
+            .FirstOrDefaultAsync();
+
+        return new AuthResponseDto(
+            new JwtSecurityTokenHandler().WriteToken(jwt),
+            refreshToken,
+            EncryptToken(user.PublicGuid),
+            user.UserName ?? string.Empty,
+            user.FullName,
+            user.Email ?? string.Empty,
+            avatar,
+            roles,
+            permissions,
+            expiresAt);
+    }
+}

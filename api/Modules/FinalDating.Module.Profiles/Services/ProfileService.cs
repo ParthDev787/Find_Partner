@@ -1,0 +1,275 @@
+using System.Text.Json;
+using FinalDating.Core.ApiClient;
+using FinalDating.Core.Auth;
+using FinalDating.Core.Common;
+using FinalDating.Core.DTOs;
+using FinalDating.Data;
+using FinalDating.Data.Entities;
+using FinalDating.Shared.Services;
+using FinalDating.Shared.SignalR;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+
+namespace FinalDating.Module.Profiles.Services;
+
+public sealed class ProfileService(
+    FinalDatingDbContext db,
+    ITokenStore tokenStore,
+    MediaStorageService mediaStorage,
+    PresenceTracker presenceTracker,
+    IConfiguration config) : FeatureServiceBase(tokenStore, config)
+{
+    private static readonly string[] CatalogInterests =
+    [
+        "Coffee", "Travel", "Hiking", "Photography", "Music",
+        "Fitness", "Cooking", "Books", "Gaming", "Art",
+        "Foodie", "Yoga", "Tech", "Cycling", "Pets", "Movies"
+    ];
+
+    public async Task<ApiResult<UserProfileDto>> GetMyProfileAsync()
+    {
+        var session = await GetSessionAsync();
+        if (session is null) return NoSession<UserProfileDto>();
+
+        var profile = await db.Profiles
+            .IgnoreQueryFilters()
+            .Include(p => p.User)
+            .Include(p => p.Photos)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.UserId == session.UserId);
+
+        return profile is null
+            ? ApiResult<UserProfileDto>.Fail("ProfileNotFound", "Profile not found.")
+            : ApiResult<UserProfileDto>.Ok(ToDto(profile, 0, includeUnapproved: true));
+    }
+
+    public async Task<ApiResult<UserProfileDto>> GetByTokenAsync(string encryptedToken)
+    {
+        var session = await GetSessionAsync();
+        if (session is null) return NoSession<UserProfileDto>();
+
+        if (!TryDecryptToken(encryptedToken, out var guid))
+            return InvalidToken<UserProfileDto>("Profile URL token is invalid or tampered.");
+
+        var me = await db.Profiles.AsNoTracking().FirstOrDefaultAsync(p => p.UserId == session.UserId);
+        var target = await db.Profiles
+            .Include(p => p.User)
+            .Include(p => p.Photos)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.User.PublicGuid == guid);
+
+        if (target is null)
+            return ApiResult<UserProfileDto>.Fail("ProfileNotFound", "Profile not found.");
+
+        var distance = me is null
+            ? 0
+            : GeoDistanceHelper.CalculateKm(me.Latitude, me.Longitude, target.Latitude, target.Longitude);
+
+        return ApiResult<UserProfileDto>.Ok(ToDto(target, distance, includeUnapproved: target.UserId == session.UserId));
+    }
+
+    public async Task<ApiResult<PagedResult<UserProfileDto>>> SearchMembersAsync(DiscoveryFilterDto filter)
+    {
+        var session = await GetSessionAsync();
+        if (session is null) return NoSession<PagedResult<UserProfileDto>>();
+
+        var me = await db.Profiles.AsNoTracking().FirstOrDefaultAsync(p => p.UserId == session.UserId);
+
+        var query = db.Profiles
+            .Include(p => p.User)
+            .Include(p => p.Photos)
+            .AsNoTracking()
+            .Where(p => p.UserId != session.UserId && p.Age >= filter.MinAge && p.Age <= filter.MaxAge);
+
+        if (!string.Equals(filter.PreferredGender, "Everyone", StringComparison.OrdinalIgnoreCase))
+            query = query.Where(p => p.Gender == filter.PreferredGender);
+
+        query = filter.OrderBy.Equals("created", StringComparison.OrdinalIgnoreCase)
+            ? query.OrderByDescending(p => p.User.CreatedAtUtc)
+            : query.OrderByDescending(p => p.User.LastActiveUtc);
+
+        var total = await query.CountAsync();
+        var page = Math.Max(1, filter.Page);
+        var pageSize = Math.Clamp(filter.PageSize, 1, 50);
+        var items = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+
+        var dtos = items.Select(p =>
+        {
+            var dist = me is null ? 0 : GeoDistanceHelper.CalculateKm(me.Latitude, me.Longitude, p.Latitude, p.Longitude);
+            return ToDto(p, dist, includeUnapproved: false);
+        }).ToList();
+
+        return ApiResult<PagedResult<UserProfileDto>>.Ok(new PagedResult<UserProfileDto>
+        {
+            Items = dtos,
+            TotalCount = total,
+            Page = page,
+            PageSize = pageSize
+        });
+    }
+
+    public async Task<ApiResult<UserProfileDto>> UpdateMyProfileAsync(UpdateProfileRequest request)
+    {
+        var session = await GetSessionAsync();
+        if (session is null) return NoSession<UserProfileDto>();
+
+        if (!ValidationHelper.IsValidAge(request.Age))
+            return ApiResult<UserProfileDto>.Fail("InvalidAge", $"Age must be between {ParameterPolicies.MinAllowedAge} and {ParameterPolicies.MaxAllowedAge}.");
+
+        var profile = await db.Profiles
+            .IgnoreQueryFilters()
+            .Include(p => p.User)
+            .Include(p => p.Photos)
+            .FirstOrDefaultAsync(p => p.UserId == session.UserId);
+
+        if (profile is null)
+            return ApiResult<UserProfileDto>.Fail("ProfileNotFound", "Profile not found.");
+
+        if (!string.IsNullOrWhiteSpace(request.FullName))
+        {
+            profile.User.FullName = request.FullName.Trim();
+        }
+
+        profile.Age = request.Age;
+        profile.Gender = string.IsNullOrWhiteSpace(request.Gender) ? profile.Gender : request.Gender.Trim();
+        profile.InterestedIn = string.IsNullOrWhiteSpace(request.InterestedIn) ? profile.InterestedIn : request.InterestedIn.Trim();
+        profile.LookingFor = string.IsNullOrWhiteSpace(request.LookingFor) ? profile.LookingFor : request.LookingFor.Trim();
+        profile.Bio = request.Bio?.Trim() ?? string.Empty;
+        profile.City = string.IsNullOrWhiteSpace(request.City) ? profile.City : request.City.Trim();
+        profile.Country = string.IsNullOrWhiteSpace(request.Country) ? profile.Country : request.Country.Trim();
+        profile.Occupation = request.Occupation?.Trim() ?? string.Empty;
+        profile.InterestsJson = JsonSerializer.Serialize(
+            request.Interests.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => i.Trim()).Distinct().ToList());
+
+        await db.SaveChangesAsync();
+        return ApiResult<UserProfileDto>.Ok(ToDto(profile, 0, includeUnapproved: true), "Profile updated.");
+    }
+
+    public async Task<ApiResult<ProfilePhotoDto>> UploadPhotoAsync(IFormFile file)
+    {
+        var session = await GetSessionAsync();
+        if (session is null) return NoSession<ProfilePhotoDto>();
+
+        var profile = await db.Profiles
+            .IgnoreQueryFilters()
+            .Include(p => p.Photos)
+            .FirstOrDefaultAsync(p => p.UserId == session.UserId);
+
+        if (profile is null)
+            return ApiResult<ProfilePhotoDto>.Fail("ProfileNotFound", "Profile not found.");
+
+        if (profile.Photos.Count >= ParameterPolicies.MaxPhotosPerProfile)
+            return ApiResult<ProfilePhotoDto>.Fail("PhotoLimitReached", $"Maximum {ParameterPolicies.MaxPhotosPerProfile} photos allowed.");
+
+        var (url, publicId, err) = await mediaStorage.UploadImageAsync(file);
+        if (err is not null)
+            return ApiResult<ProfilePhotoDto>.Fail("UploadFailed", err);
+
+        var autoApprove = session.IsModerator || profile.Photos.Count == 0;
+        var isMain = autoApprove && !profile.Photos.Any(p => p.IsMain && p.IsApproved);
+
+        var photo = new ProfilePhoto
+        {
+            UserId = session.UserId,
+            Url = url,
+            PublicId = publicId,
+            IsMain = isMain,
+            IsApproved = autoApprove
+        };
+
+        db.Photos.Add(photo);
+        if (isMain) profile.AvatarUrl = url;
+        await db.SaveChangesAsync();
+
+        var msg = autoApprove ? "Photo uploaded." : "Photo uploaded and queued for moderator approval.";
+        return ApiResult<ProfilePhotoDto>.Ok(
+            new ProfilePhotoDto(EncryptToken(photo.PublicGuid), photo.Url, photo.IsMain, photo.IsApproved, photo.UploadedAtUtc),
+            msg);
+    }
+
+    public async Task<ApiResult<bool>> SetMainPhotoAsync(string encryptedPhotoId)
+    {
+        var session = await GetSessionAsync();
+        if (session is null) return NoSession<bool>();
+
+        if (!TryDecryptToken(encryptedPhotoId, out var photoGuid))
+            return InvalidToken<bool>();
+
+        var photos = await db.Photos.IgnoreQueryFilters()
+            .Where(p => p.UserId == session.UserId)
+            .ToListAsync();
+
+        var target = photos.FirstOrDefault(p => p.PublicGuid == photoGuid);
+        if (target is null)
+            return ApiResult<bool>.Fail("PhotoNotFound", "Photo not found.");
+
+        if (!target.IsApproved)
+            return ApiResult<bool>.Fail("PhotoUnapproved", "Only approved photos can be set as your main avatar.");
+
+        foreach (var p in photos) p.IsMain = p.Id == target.Id;
+        var profile = await db.Profiles.FirstAsync(p => p.UserId == session.UserId);
+        profile.AvatarUrl = target.Url;
+        await db.SaveChangesAsync();
+
+        return ApiResult<bool>.Ok(true, "Main photo updated.");
+    }
+
+    public async Task<ApiResult<bool>> DeletePhotoAsync(string encryptedPhotoId)
+    {
+        var session = await GetSessionAsync();
+        if (session is null) return NoSession<bool>();
+
+        if (!TryDecryptToken(encryptedPhotoId, out var photoGuid))
+            return InvalidToken<bool>();
+
+        var photo = await db.Photos.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(p => p.PublicGuid == photoGuid && p.UserId == session.UserId);
+
+        if (photo is null)
+            return ApiResult<bool>.Fail("PhotoNotFound", "Photo not found.");
+
+        if (photo.IsMain)
+            return ApiResult<bool>.Fail("CannotDeleteMain", "Select another main photo before deleting this one.");
+
+        await mediaStorage.DeleteImageAsync(photo.PublicId);
+        db.Photos.Remove(photo);
+        await db.SaveChangesAsync();
+
+        return ApiResult<bool>.Ok(true, "Photo deleted.");
+    }
+
+    public Task<ApiResult<IReadOnlyList<string>>> GetInterestsCatalogAsync() =>
+        Task.FromResult(ApiResult<IReadOnlyList<string>>.Ok(CatalogInterests));
+
+    private UserProfileDto ToDto(UserProfile p, double distanceKm, bool includeUnapproved)
+    {
+        var interests = JsonSerializer.Deserialize<List<string>>(p.InterestsJson) ?? [];
+        var photos = p.Photos
+            .Where(ph => includeUnapproved || ph.IsApproved)
+            .OrderByDescending(ph => ph.IsMain)
+            .ThenByDescending(ph => ph.UploadedAtUtc)
+            .Select(ph => new ProfilePhotoDto(EncryptToken(ph.PublicGuid), ph.Url, ph.IsMain, ph.IsApproved, ph.UploadedAtUtc))
+            .ToList();
+
+        return new UserProfileDto(
+            EncryptToken(p.User.PublicGuid),
+            p.User.UserName ?? string.Empty,
+            p.User.FullName,
+            p.Age,
+            p.Gender,
+            p.InterestedIn,
+            p.LookingFor,
+            p.Bio,
+            p.City,
+            p.Country,
+            p.Occupation,
+            distanceKm,
+            p.IsVerified,
+            presenceTracker.IsOnline(p.UserId),
+            p.User.LastActiveUtc,
+            p.AvatarUrl,
+            photos,
+            interests);
+    }
+}
