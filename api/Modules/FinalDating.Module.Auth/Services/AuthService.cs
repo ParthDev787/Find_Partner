@@ -22,6 +22,7 @@ public sealed class AuthService(
     FinalDatingDbContext db,
     ITokenStore tokenStore,
     IApiAccessControlService accessControl,
+    AuditChainService auditChain,
     IConfiguration config) : FeatureServiceBase(tokenStore, config)
 {
     public async Task<ApiResult<UsernameAvailabilityDto>> CheckUsernameAsync(string? rawUsername)
@@ -41,13 +42,23 @@ public sealed class AuthService(
     public async Task<ApiResult<AuthResponseDto>> RegisterAsync(RegisterRequest request, HttpResponse? httpResponse = null)
     {
         var username = ValidationHelper.NormalizeUsername(request.Username);
-        var email = request.Email.Trim().ToLowerInvariant();
+        var rawEmail = (request.Email ?? string.Empty).Trim().ToLowerInvariant();
+        string? email = string.IsNullOrWhiteSpace(rawEmail) ? null : rawEmail;
 
         if (!ValidationHelper.IsValidUsername(username))
-            return ApiResult<AuthResponseDto>.Fail("InvalidUsername", "Username must be 3–30 chars (letters, numbers, '_' or '.').");
+            return ApiResult<AuthResponseDto>.Fail("InvalidUsername", "Unique @username must be 3–30 chars (letters, numbers, '_' or '.').");
 
-        if (string.IsNullOrWhiteSpace(request.FullName) || string.IsNullOrWhiteSpace(email))
-            return ApiResult<AuthResponseDto>.Fail("ValidationError", "Full name and email are required.");
+        if (string.IsNullOrWhiteSpace(request.FullName))
+            return ApiResult<AuthResponseDto>.Fail("ValidationError", "Profile name is required.");
+
+        if (email is not null)
+        {
+            if (!System.Net.Mail.MailAddress.TryCreate(email, out var parsedMail) || parsedMail.Address != email)
+                return ApiResult<AuthResponseDto>.Fail("InvalidEmail", "Please enter a valid email address (or leave it blank).");
+
+            if (await userManager.FindByEmailAsync(email) is not null)
+                return ApiResult<AuthResponseDto>.Fail("EmailExists", "This email address is already registered.");
+        }
 
         if (!ValidationHelper.IsValidAge(request.Age))
             return ApiResult<AuthResponseDto>.Fail("InvalidAge", $"You must be between {ParameterPolicies.MinAllowedAge} and {ParameterPolicies.MaxAllowedAge} years old.");
@@ -56,10 +67,7 @@ public sealed class AuthService(
             return ApiResult<AuthResponseDto>.Fail("WeakPassword", "Password must be at least 8 characters with uppercase, lowercase, number, and symbol.");
 
         if (await userManager.FindByNameAsync(username) is not null)
-            return ApiResult<AuthResponseDto>.Fail("UsernameExists", "This username is already taken.");
-
-        if (await userManager.FindByEmailAsync(email) is not null)
-            return ApiResult<AuthResponseDto>.Fail("EmailExists", "This email address is already registered.");
+            return ApiResult<AuthResponseDto>.Fail("UsernameExists", "This @username is already taken. Please choose another unique username.");
 
         var user = new AppUser
         {
@@ -98,18 +106,35 @@ public sealed class AuthService(
 
     public async Task<ApiResult<AuthResponseDto>> LoginAsync(LoginRequest request, HttpResponse? httpResponse = null)
     {
-        var input = request.Username.Trim();
-        if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(request.Password))
-            return ApiResult<AuthResponseDto>.Fail("ValidationError", "Username/email and password are required.");
+        var ip = AuditChainService.GetClientIp(httpResponse?.HttpContext);
+        var portal = accessControl.CurrentPortal.ToString();
+        var corrId = httpResponse?.HttpContext?.Response.Headers["X-Correlation-Id"].FirstOrDefault();
 
-        var user = await userManager.FindByNameAsync(ValidationHelper.NormalizeUsername(input))
-                   ?? await userManager.FindByEmailAsync(input.ToLowerInvariant());
+        var input = (request.Username ?? string.Empty).Trim().TrimStart('@');
+        if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(request.Password))
+            return ApiResult<AuthResponseDto>.Fail("ValidationError", "Username and password are required.");
+
+        if (input.Contains('@'))
+        {
+            await auditChain.AppendAsync("Security", portal, "Auth", input, ip, "POST", "/api/auth/login", 400, corrId,
+                "Blocked email login attempt — username-only policy.");
+            return ApiResult<AuthResponseDto>.Fail("UsernameOnlyLogin", "Please sign in with your unique @username (not email).");
+        }
+
+        var username = ValidationHelper.NormalizeUsername(input);
+        var user = await userManager.FindByNameAsync(username);
 
         if (user is null || !await userManager.CheckPasswordAsync(user, request.Password))
+        {
+            await auditChain.AppendAsync("Warning", portal, "Auth", username, ip, "POST", "/api/auth/login", 401, corrId,
+                "Failed login attempt (invalid username or password).");
             return ApiResult<AuthResponseDto>.Fail("InvalidCredentials", "Invalid username or password.");
+        }
 
         user.LastActiveUtc = DateTime.UtcNow;
         var response = await IssueTokensAsync(user, httpResponse);
+        await auditChain.AppendAsync("Info", portal, "Auth", user.UserName, ip, "POST", "/api/auth/login", 200, corrId,
+            $"User '{user.UserName}' signed in successfully.");
         return ApiResult<AuthResponseDto>.Ok(response, "Signed in successfully.");
     }
 

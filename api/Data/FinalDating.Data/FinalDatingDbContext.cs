@@ -25,6 +25,8 @@ public sealed class FinalDatingDbContext(DbContextOptions<FinalDatingDbContext> 
     public DbSet<PortalPermissionRule> PortalPermissionRules => Set<PortalPermissionRule>();
     public DbSet<RolePermissionRule> RolePermissionRules => Set<RolePermissionRule>();
     public DbSet<UserPermissionOverride> UserPermissionOverrides => Set<UserPermissionOverride>();
+    public DbSet<FeatureFlag> FeatureFlags => Set<FeatureFlag>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -109,6 +111,10 @@ public sealed class FinalDatingDbContext(DbContextOptions<FinalDatingDbContext> 
             .HasIndex(o => new { o.UserId, o.PermissionCode })
             .IsUnique();
 
+        builder.Entity<FeatureFlag>()
+            .HasIndex(f => f.Key)
+            .IsUnique();
+
         ApplyUtcDateTimeConverters(builder);
     }
 
@@ -139,6 +145,67 @@ public sealed class FinalDatingDbContext(DbContextOptions<FinalDatingDbContext> 
         if (Database.IsSqlite())
         {
             await Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;", ct);
+
+            // Safe idempotent schema upgrade for existing local SQLite databases
+            var conn = Database.GetDbConnection();
+            var shouldClose = conn.State != System.Data.ConnectionState.Open;
+            if (shouldClose) await conn.OpenAsync(ct);
+            try
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = "PRAGMA table_info('Profiles');";
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                var hasShowEmail = false;
+                while (await reader.ReadAsync(ct))
+                {
+                    if (string.Equals(reader.GetString(1), "ShowEmailToOthers", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasShowEmail = true;
+                        break;
+                    }
+                }
+                await reader.DisposeAsync();
+
+                if (!hasShowEmail)
+                {
+                    await Database.ExecuteSqlRawAsync(
+                        "ALTER TABLE \"Profiles\" ADD COLUMN \"ShowEmailToOthers\" INTEGER NOT NULL DEFAULT 0;", ct);
+                }
+
+                await Database.ExecuteSqlRawAsync("""
+                    CREATE TABLE IF NOT EXISTS "FeatureFlags" (
+                        "Id" INTEGER NOT NULL CONSTRAINT "PK_FeatureFlags" PRIMARY KEY AUTOINCREMENT,
+                        "PublicGuid" TEXT NOT NULL,
+                        "Key" TEXT NOT NULL,
+                        "Name" TEXT NOT NULL,
+                        "Description" TEXT NOT NULL,
+                        "Stage" TEXT NOT NULL,
+                        "UpdatedBy" TEXT NULL,
+                        "UpdatedAtUtc" TEXT NOT NULL
+                    );
+                    CREATE UNIQUE INDEX IF NOT EXISTS "IX_FeatureFlags_Key" ON "FeatureFlags" ("Key");
+                    CREATE TABLE IF NOT EXISTS "AuditLogs" (
+                        "Id" INTEGER NOT NULL CONSTRAINT "PK_AuditLogs" PRIMARY KEY AUTOINCREMENT,
+                        "TimestampUtc" TEXT NOT NULL,
+                        "Level" TEXT NOT NULL,
+                        "Source" TEXT NOT NULL,
+                        "Category" TEXT NOT NULL,
+                        "Username" TEXT NOT NULL,
+                        "IpAddress" TEXT NOT NULL,
+                        "Method" TEXT NOT NULL,
+                        "Path" TEXT NOT NULL,
+                        "StatusCode" INTEGER NOT NULL,
+                        "CorrelationId" TEXT NOT NULL,
+                        "Message" TEXT NOT NULL,
+                        "PreviousHash" TEXT NOT NULL,
+                        "EntryHash" TEXT NOT NULL
+                    );
+                    """, ct);
+            }
+            finally
+            {
+                if (shouldClose) await conn.CloseAsync();
+            }
         }
     }
 }

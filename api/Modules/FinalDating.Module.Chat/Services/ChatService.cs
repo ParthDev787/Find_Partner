@@ -49,7 +49,7 @@ public sealed class ChatService(
         var latestByConv = await db.ChatMessages.AsNoTracking()
             .Where(m => convIds.Contains(m.ConversationId))
             .GroupBy(m => m.ConversationId)
-            .Select(g => g.OrderByDescending(m => m.SentAtUtc).First())
+            .Select(g => g.OrderByDescending(m => m.SentAtUtc).ThenByDescending(m => m.Id).First())
             .ToDictionaryAsync(m => m.ConversationId);
 
         var unreadCounts = await db.ChatMessages.AsNoTracking()
@@ -109,6 +109,7 @@ public sealed class ChatService(
         var pageItems = await db.ChatMessages.AsNoTracking()
             .Where(m => m.ConversationId == conv.Id)
             .OrderByDescending(m => m.SentAtUtc)
+            .ThenByDescending(m => m.Id)
             .Skip((safePage - 1) * safeSize)
             .Take(safeSize)
             .ToListAsync();
@@ -183,7 +184,10 @@ public sealed class ChatService(
         var senderDto = ToDto(msg, conv.PublicGuid, session.PublicGuid, session.Username, session.FullName, session.UserId);
         var recipientDto = ToDto(msg, conv.PublicGuid, session.PublicGuid, session.Username, session.FullName, recipientId);
 
-        await chatHub.Clients.Group($"conv-{convToken}").SendAsync("ReceiveMessage", recipientDto);
+        // Send directly to the recipient's personal user group so:
+        // 1) Sender never receives an inverted duplicate copy (isOwnMessage=false) of their own message.
+        // 2) Recipient always gets real-time delivery even across different random-nonce conversation tokens.
+        await chatHub.Clients.Group($"user-{recipientId}").SendAsync("ReceiveMessage", recipientDto);
         await realtime.NotifyUserAsync(recipientId, "NewMessageNotification", new
         {
             encryptedConversationId = convToken,
@@ -266,9 +270,16 @@ public sealed class ChatService(
 
         if (updated > 0)
         {
-            await chatHub.Clients.Group($"conv-{convToken}").SendAsync("MessagesRead", new
+            var otherUserId = conv.UserAId == readerUserId ? conv.UserBId : conv.UserAId;
+            var readerUsername = await db.Users.AsNoTracking()
+                .Where(u => u.Id == readerUserId)
+                .Select(u => u.UserName ?? string.Empty)
+                .FirstOrDefaultAsync() ?? string.Empty;
+
+            await chatHub.Clients.Group($"user-{otherUserId}").SendAsync("MessagesRead", new
             {
                 encryptedConversationId = convToken,
+                readerUsername,
                 readAtUtc = now
             });
         }

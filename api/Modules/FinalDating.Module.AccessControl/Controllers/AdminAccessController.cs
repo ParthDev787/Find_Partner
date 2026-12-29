@@ -12,6 +12,11 @@ namespace FinalDating.Module.AccessControl.Controllers;
 [Route(ApiEndpoints.AdminAccess.Base)]
 public sealed class AdminAccessController(AdminAccessService service) : EnvelopeControllerBase
 {
+    [Authorize(Policy = ApiPolicies.ModeratorOrAdmin)]
+    [HttpGet("dashboard")]
+    public async Task<ActionResult<ApiResponseEnvelope<AdminDashboardStatsDto>>> GetDashboardStats() =>
+        Envelope(await service.GetDashboardStatsAsync());
+
     [Authorize(Policy = ApiPolicies.AdminOnly)]
     [HttpGet("apis")]
     [RequireApiPermission("admin.permissions")]
@@ -80,4 +85,40 @@ public sealed class AdminAccessController(AdminAccessService service) : Envelope
     [RequireApiPermission("photos.moderate")]
     public async Task<ActionResult<ApiResponseEnvelope<bool>>> RejectPhoto(string photoToken) =>
         Envelope(await service.RejectPhotoAsync(photoToken));
+
+    [Authorize(Policy = ApiPolicies.AdminOnly)]
+    [HttpGet("features")]
+    [RequireApiPermission("admin.permissions")]
+    public async Task<ActionResult<ApiResponseEnvelope<IReadOnlyList<FeatureFlagDto>>>> GetFeatures() =>
+        Envelope(await service.GetAllFeaturesAsync());
+
+    [Authorize(Policy = ApiPolicies.AdminOnly)]
+    [HttpPost("features")]
+    [RequireApiPermission("admin.permissions")]
+    public async Task<ActionResult<ApiResponseEnvelope<FeatureFlagDto>>> CreateFeature([FromBody] CreateFeatureFlagRequest request) =>
+        Envelope(await service.CreateFeatureAsync(request));
+
+    [Authorize(Policy = ApiPolicies.AdminOnly)]
+    [HttpPut("features/{key}/stage")]
+    [RequireApiPermission("admin.permissions")]
+    public async Task<ActionResult<ApiResponseEnvelope<FeatureFlagDto>>> UpdateFeatureStage(
+        string key,
+        [FromBody] UpdateFeatureFlagStageRequest request) =>
+        Envelope(await service.UpdateFeatureStageAsync(key, request));
+
+    [Authorize(Policy = ApiPolicies.AdminOnly)]
+    [HttpGet("audit-logs")]
+    [RequireApiPermission("admin.permissions")]
+    public async Task<ActionResult<ApiResponseEnvelope<IReadOnlyList<AuditLogDto>>>> GetAuditLogs(
+        [FromQuery] string? level = null,
+        [FromQuery] string? source = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int limit = 150) =>
+        Envelope(await service.GetAuditLogsAsync(level, source, search, limit));
+
+    [Authorize(Policy = ApiPolicies.AdminOnly)]
+    [HttpGet("audit-logs/verify")]
+    [RequireApiPermission("admin.permissions")]
+    public async Task<ActionResult<ApiResponseEnvelope<AuditChainVerificationDto>>> VerifyAuditChain() =>
+        Envelope(await service.VerifyAuditChainAsync());
 }

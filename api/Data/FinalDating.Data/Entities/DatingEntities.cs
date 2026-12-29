@@ -43,6 +43,7 @@ public sealed class UserProfile
     public double Latitude { get; set; } = 19.0760;
     public double Longitude { get; set; } = 72.8777;
     public bool IsVerified { get; set; }
+    public bool ShowEmailToOthers { get; set; }
     public string? AvatarUrl { get; set; }
     public string InterestsJson { get; set; } = "[]";
 
@@ -223,4 +224,33 @@ public sealed class UserPermissionOverride
     public long UserId { get; set; }
     public string PermissionCode { get; set; } = string.Empty;
     public bool IsGranted { get; set; }
+}
+
+public sealed class FeatureFlag : BasePublicEntity
+{
+    public string Key { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string Stage { get; set; } = "Alpha"; // Disabled | Alpha | Beta | Live
+    public string? UpdatedBy { get; set; }
+    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>Tamper-evident hash-chained (blockchain-style) error, security, and audit log entry.</summary>
+public sealed class AuditLog
+{
+    public long Id { get; set; }
+    public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
+    public string Level { get; set; } = "Info";       // Info | Warning | Error | Security
+    public string Source { get; set; } = "Website";   // Website | Admin | App | Frontend
+    public string Category { get; set; } = "General"; // Error | Security | ClientError | Auth | Admin
+    public string Username { get; set; } = "anonymous";
+    public string IpAddress { get; set; } = "unknown";
+    public string Method { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+    public int StatusCode { get; set; }
+    public string CorrelationId { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public string PreviousHash { get; set; } = "GENESIS";
+    public string EntryHash { get; set; } = string.Empty;
 }

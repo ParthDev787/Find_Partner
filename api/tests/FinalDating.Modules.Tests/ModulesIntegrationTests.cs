@@ -89,6 +89,7 @@ internal sealed class TestFixture : IAsyncDisposable
         env.ContentRootPath.Returns(Path.Combine(Path.GetTempPath(), "FinalDatingTests", Guid.NewGuid().ToString("N")));
         services.AddSingleton(env);
         services.AddSingleton<MediaStorageService>();
+        services.AddSingleton<AuditChainService>();
         services.AddScoped<IApiAccessControlService, ApiAccessControlService>();
         services.AddScoped<ITokenStore>(_ => TokenStore);
         services.AddScoped<IRealtimeNotifier>(_ => Substitute.For<IRealtimeNotifier>());
@@ -395,5 +396,28 @@ public sealed class ModulesIntegrationTests
         portalToggle.Success.Should().BeTrue();
         (await accessControl.IsPortalAllowedAsync("subscriptions.manage", PortalType.Website)).Should().BeFalse();
         (await accessControl.IsPortalAllowedAsync("subscriptions.manage", PortalType.App)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AuditChain_ShouldVerifyIntegrity_AndDetectTampering()
+    {
+        await using var fx = new TestFixture();
+        var chain = fx.Provider.GetRequiredService<AuditChainService>();
+
+        await chain.AppendAsync("Info", "Website", "Auth", "alex", "10.0.0.5", "POST", "/api/auth/login", 200, "c1", "Login succeeded");
+        await chain.AppendAsync("Security", "Website", "Auth", "mallory", "192.168.1.99", "POST", "/api/auth/login", 401, "c2", "Failed login attempt");
+
+        var valid = await chain.VerifyChainAsync();
+        valid.IsValid.Should().BeTrue();
+        valid.TotalBlocks.Should().Be(2);
+
+        // Tamper directly with row #2 message -> hash chain verification MUST fail!
+        var second = await fx.Db.AuditLogs.OrderByDescending(x => x.Id).FirstAsync();
+        second.Message = "Tampered message!";
+        await fx.Db.SaveChangesAsync();
+
+        var tampered = await chain.VerifyChainAsync();
+        tampered.IsValid.Should().BeFalse();
+        tampered.BrokenAtBlockId.Should().Be(second.Id);
     }
 }

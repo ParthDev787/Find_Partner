@@ -41,7 +41,7 @@ public sealed class ProfileService(
 
         return profile is null
             ? ApiResult<UserProfileDto>.Fail("ProfileNotFound", "Profile not found.")
-            : ApiResult<UserProfileDto>.Ok(ToDto(profile, 0, includeUnapproved: true));
+            : ApiResult<UserProfileDto>.Ok(ToDto(profile, 0, includeUnapproved: true, isOwner: true));
     }
 
     public async Task<ApiResult<UserProfileDto>> GetByTokenAsync(string encryptedToken)
@@ -66,7 +66,7 @@ public sealed class ProfileService(
             ? 0
             : GeoDistanceHelper.CalculateKm(me.Latitude, me.Longitude, target.Latitude, target.Longitude);
 
-        return ApiResult<UserProfileDto>.Ok(ToDto(target, distance, includeUnapproved: target.UserId == session.UserId));
+        return ApiResult<UserProfileDto>.Ok(ToDto(target, distance, includeUnapproved: target.UserId == session.UserId, isOwner: target.UserId == session.UserId));
     }
 
     public async Task<ApiResult<PagedResult<UserProfileDto>>> SearchMembersAsync(DiscoveryFilterDto filter)
@@ -131,6 +131,31 @@ public sealed class ProfileService(
             profile.User.FullName = request.FullName.Trim();
         }
 
+        // Optional email update (validated & unique if non-empty) + visibility toggle
+        if (request.Email is not null)
+        {
+            var trimmedEmail = request.Email.Trim().ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(trimmedEmail))
+            {
+                profile.User.Email = null;
+                profile.User.NormalizedEmail = null;
+            }
+            else
+            {
+                if (!System.Net.Mail.MailAddress.TryCreate(trimmedEmail, out var parsed) || parsed.Address != trimmedEmail)
+                    return ApiResult<UserProfileDto>.Fail("InvalidEmail", "Please enter a valid email address.");
+
+                var normalized = trimmedEmail.ToUpperInvariant();
+                var taken = await db.Users.AnyAsync(u => u.Id != session.UserId && u.NormalizedEmail == normalized);
+                if (taken)
+                    return ApiResult<UserProfileDto>.Fail("EmailExists", "This email address is already used by another account.");
+
+                profile.User.Email = trimmedEmail;
+                profile.User.NormalizedEmail = normalized;
+            }
+        }
+
+        profile.ShowEmailToOthers = request.ShowEmailToOthers;
         profile.Age = request.Age;
         profile.Gender = string.IsNullOrWhiteSpace(request.Gender) ? profile.Gender : request.Gender.Trim();
         profile.InterestedIn = string.IsNullOrWhiteSpace(request.InterestedIn) ? profile.InterestedIn : request.InterestedIn.Trim();
@@ -143,7 +168,7 @@ public sealed class ProfileService(
             request.Interests.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => i.Trim()).Distinct().ToList());
 
         await db.SaveChangesAsync();
-        return ApiResult<UserProfileDto>.Ok(ToDto(profile, 0, includeUnapproved: true), "Profile updated.");
+        return ApiResult<UserProfileDto>.Ok(ToDto(profile, 0, includeUnapproved: true, isOwner: true), "Profile updated.");
     }
 
     public async Task<ApiResult<ProfilePhotoDto>> UploadPhotoAsync(IFormFile file)
@@ -242,7 +267,7 @@ public sealed class ProfileService(
     public Task<ApiResult<IReadOnlyList<string>>> GetInterestsCatalogAsync() =>
         Task.FromResult(ApiResult<IReadOnlyList<string>>.Ok(CatalogInterests));
 
-    private UserProfileDto ToDto(UserProfile p, double distanceKm, bool includeUnapproved)
+    private UserProfileDto ToDto(UserProfile p, double distanceKm, bool includeUnapproved, bool isOwner = false)
     {
         var interests = JsonSerializer.Deserialize<List<string>>(p.InterestsJson) ?? [];
         var photos = p.Photos
@@ -251,6 +276,11 @@ public sealed class ProfileService(
             .ThenByDescending(ph => ph.UploadedAtUtc)
             .Select(ph => new ProfilePhotoDto(EncryptToken(ph.PublicGuid), ph.Url, ph.IsMain, ph.IsApproved, ph.UploadedAtUtc))
             .ToList();
+
+        // Only expose email to the profile owner or when the owner explicitly turns ON ShowEmailToOthers.
+        var visibleEmail = (isOwner || p.ShowEmailToOthers) && !string.IsNullOrWhiteSpace(p.User.Email)
+            ? p.User.Email
+            : null;
 
         return new UserProfileDto(
             EncryptToken(p.User.PublicGuid),
@@ -270,6 +300,8 @@ public sealed class ProfileService(
             p.User.LastActiveUtc,
             p.AvatarUrl,
             photos,
-            interests);
+            interests,
+            visibleEmail,
+            p.ShowEmailToOthers);
     }
 }

@@ -5,6 +5,7 @@ using FinalDating.Core.ApiClient;
 using FinalDating.Core.Auth;
 using FinalDating.Core.Extensions;
 using FinalDating.Core.Modules;
+using FinalDating.Shared.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -34,7 +35,8 @@ internal static class MiddlewareJsonHelper
 public sealed class ExceptionHandlingMiddleware(
     RequestDelegate next,
     ILogger<ExceptionHandlingMiddleware> logger,
-    IHostEnvironment env)
+    IHostEnvironment env,
+    AuditChainService auditChain)
 {
     public async Task InvokeAsync(HttpContext context)
     {
@@ -45,6 +47,22 @@ public sealed class ExceptionHandlingMiddleware(
         catch (Exception ex)
         {
             logger.LogError(ex, "Unhandled exception on {Method} {Path}", context.Request.Method, context.Request.Path);
+            var username = context.User.Identity?.IsAuthenticated == true ? (context.User.Identity.Name ?? "unknown") : "anonymous";
+            var ip = AuditChainService.GetClientIp(context);
+            var corrId = context.Response.Headers["X-Correlation-Id"].FirstOrDefault() ?? context.Request.Headers["X-Correlation-Id"].FirstOrDefault() ?? string.Empty;
+
+            await auditChain.AppendAsync(
+                "Error",
+                context.Request.Headers["X-FinalDating-Portal"].FirstOrDefault() ?? "API",
+                "ServerException",
+                username,
+                ip,
+                context.Request.Method,
+                context.Request.Path.Value,
+                (int)HttpStatusCode.InternalServerError,
+                corrId,
+                ex.Message);
+
             var msg = env.IsDevelopment() ? ex.Message : "An unexpected error occurred.";
             await MiddlewareJsonHelper.WriteErrorAsync(
                 context,
@@ -90,7 +108,7 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next)
     }
 }
 
-public sealed class PortalSecurityMiddleware(RequestDelegate next)
+public sealed class PortalSecurityMiddleware(RequestDelegate next, AuditChainService auditChain)
 {
     public const string PortalHeaderName = "X-FinalDating-Portal";
 
@@ -114,6 +132,13 @@ public sealed class PortalSecurityMiddleware(RequestDelegate next)
             var fetchMode = context.Request.Headers["Sec-Fetch-Mode"].ToString();
             if (fetchMode.Equals("navigate", StringComparison.OrdinalIgnoreCase))
             {
+                await auditChain.AppendAsync(
+                    "Security", accessControl.CurrentPortal.ToString(), "DirectApiBlocked",
+                    context.User.Identity?.Name ?? "anonymous", AuditChainService.GetClientIp(context),
+                    context.Request.Method, path, (int)HttpStatusCode.Forbidden,
+                    context.Response.Headers["X-Correlation-Id"].FirstOrDefault(),
+                    "Direct browser navigation to API endpoint blocked.");
+
                 await MiddlewareJsonHelper.WriteErrorAsync(
                     context,
                     (int)HttpStatusCode.Forbidden,
@@ -125,6 +150,13 @@ public sealed class PortalSecurityMiddleware(RequestDelegate next)
             var portalHeader = context.Request.Headers[PortalHeaderName].ToString();
             if (!portalHeader.Equals(accessControl.CurrentPortal.ToString(), StringComparison.OrdinalIgnoreCase))
             {
+                await auditChain.AppendAsync(
+                    "Security", accessControl.CurrentPortal.ToString(), "InvalidPortalHeader",
+                    context.User.Identity?.Name ?? "anonymous", AuditChainService.GetClientIp(context),
+                    context.Request.Method, path, (int)HttpStatusCode.Forbidden,
+                    context.Response.Headers["X-Correlation-Id"].FirstOrDefault(),
+                    $"Missing or invalid {PortalHeaderName} header ('{portalHeader}').");
+
                 await MiddlewareJsonHelper.WriteErrorAsync(
                     context,
                     (int)HttpStatusCode.Forbidden,
@@ -138,7 +170,7 @@ public sealed class PortalSecurityMiddleware(RequestDelegate next)
     }
 }
 
-public sealed class PortalApiAccessMiddleware(RequestDelegate next)
+public sealed class PortalApiAccessMiddleware(RequestDelegate next, AuditChainService auditChain)
 {
     public async Task InvokeAsync(HttpContext context, IApiAccessControlService accessControl)
     {
@@ -150,6 +182,13 @@ public sealed class PortalApiAccessMiddleware(RequestDelegate next)
             {
                 if (!await accessControl.IsPortalAllowedAsync(req.PermissionCode, accessControl.CurrentPortal))
                 {
+                    await auditChain.AppendAsync(
+                        "Security", accessControl.CurrentPortal.ToString(), "PortalPermissionDenied",
+                        context.User.Identity?.Name ?? "anonymous", AuditChainService.GetClientIp(context),
+                        context.Request.Method, context.Request.Path.Value, (int)HttpStatusCode.Forbidden,
+                        context.Response.Headers["X-Correlation-Id"].FirstOrDefault(),
+                        $"Blocked API '{req.PermissionCode}' on {accessControl.CurrentPortal} portal.");
+
                     await MiddlewareJsonHelper.WriteErrorAsync(
                         context,
                         (int)HttpStatusCode.Forbidden,
@@ -164,6 +203,13 @@ public sealed class PortalApiAccessMiddleware(RequestDelegate next)
                     var userId = context.User.GetUserId();
                     if (userId > 0 && !await accessControl.IsUserAllowedAsync(userId, req.PermissionCode))
                     {
+                        await auditChain.AppendAsync(
+                            "Security", accessControl.CurrentPortal.ToString(), "UserPermissionDenied",
+                            context.User.Identity?.Name ?? "unknown", AuditChainService.GetClientIp(context),
+                            context.Request.Method, context.Request.Path.Value, (int)HttpStatusCode.Forbidden,
+                            context.Response.Headers["X-Correlation-Id"].FirstOrDefault(),
+                            $"Permission '{req.PermissionCode}' denied for user.");
+
                         await MiddlewareJsonHelper.WriteErrorAsync(
                             context,
                             (int)HttpStatusCode.Forbidden,

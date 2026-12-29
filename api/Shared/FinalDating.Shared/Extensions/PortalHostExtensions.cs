@@ -40,6 +40,7 @@ public static class PortalHostExtensions
         builder.Services.AddSingleton(new PortalContext(portalType));
         builder.Services.AddSingleton<PresenceTracker>();
         builder.Services.AddSingleton<MediaStorageService>();
+        builder.Services.AddSingleton<AuditChainService>();
         builder.Services.AddScoped<LogUserActivityFilter>();
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped<IApiAccessControlService, ApiAccessControlService>();
@@ -60,7 +61,8 @@ public static class PortalHostExtensions
             opt.Password.RequireUppercase = true;
             opt.Password.RequireNonAlphanumeric = true;
             opt.Password.RequiredLength = 8;
-            opt.User.RequireUniqueEmail = true;
+            // Email is optional for user privacy; non-empty email uniqueness is enforced manually in Auth/Profile services.
+            opt.User.RequireUniqueEmail = false;
         })
         .AddRoles<AppRole>()
         .AddEntityFrameworkStores<FinalDatingDbContext>()
@@ -270,6 +272,26 @@ public static class PortalHostExtensions
             }
 
             return Results.Ok(new { portal = portalType.ToString(), menu = allowedMenu, permissions = allowedPerms });
+        }).RequireAuthorization();
+
+        app.MapGet("/api/platform/features", async (HttpContext ctx, FinalDatingDbContext db) =>
+        {
+            var isStaff = ctx.User.IsInRole("Admin") || ctx.User.IsInRole("Moderator");
+            var flags = await db.FeatureFlags.AsNoTracking()
+                .OrderBy(f => f.Name)
+                .ToListAsync();
+
+            var visible = flags
+                .Where(f => isStaff
+                    ? !string.Equals(f.Stage, "Disabled", StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(f.Stage, "Beta", StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(f.Stage, "Live", StringComparison.OrdinalIgnoreCase))
+                .Select(f => new FinalDating.Core.DTOs.FeatureFlagDto(
+                    f.Key, f.Name, f.Description, f.Stage, f.UpdatedBy, f.UpdatedAtUtc))
+                .ToList();
+
+            return Results.Ok(FinalDating.Core.ApiClient.ApiResponseEnvelope<IReadOnlyList<FinalDating.Core.DTOs.FeatureFlagDto>>
+                .FromResult(FinalDating.Core.ApiClient.ApiResult<IReadOnlyList<FinalDating.Core.DTOs.FeatureFlagDto>>.Ok(visible)));
         }).RequireAuthorization();
     }
 

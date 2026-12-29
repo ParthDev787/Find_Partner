@@ -356,10 +356,13 @@ public sealed class MatchService(
         var session = await GetSessionAsync();
         if (session is null) return NoSession<IReadOnlyList<MatchNotificationDto>>();
 
-        var items = await db.MatchNotifications.AsNoTracking()
+        var rows = await db.MatchNotifications.AsNoTracking()
             .Where(n => n.RecipientUserId == session.UserId)
             .OrderByDescending(n => n.CreatedAtUtc)
             .Take(50)
+            .ToListAsync();
+
+        var items = rows
             .Select(n => new MatchNotificationDto(
                 EncryptToken(n.PublicGuid),
                 n.Type,
@@ -367,7 +370,7 @@ public sealed class MatchService(
                 n.Message,
                 n.IsRead,
                 n.CreatedAtUtc))
-            .ToListAsync();
+            .ToList();
 
         return ApiResult<IReadOnlyList<MatchNotificationDto>>.Ok(items);
     }

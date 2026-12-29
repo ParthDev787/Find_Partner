@@ -4,7 +4,7 @@ public sealed record LoginRequest(string Username, string Password);
 
 public sealed record RegisterRequest(
     string Username,
-    string Email,
+    string? Email,
     string FullName,
     string Password,
     int Age,
@@ -47,7 +47,9 @@ public sealed record UserProfileDto(
     DateTime LastActiveUtc,
     string? AvatarUrl,
     IReadOnlyList<ProfilePhotoDto> Photos,
-    IReadOnlyList<string> Interests);
+    IReadOnlyList<string> Interests,
+    string? Email = null,
+    bool ShowEmailToOthers = false);
 
 public sealed record ProfilePhotoDto(
     string EncryptedPhotoId,
@@ -66,7 +68,9 @@ public sealed record UpdateProfileRequest(
     string City,
     string Country,
     string Occupation,
-    IReadOnlyList<string> Interests);
+    IReadOnlyList<string> Interests,
+    string? Email = null,
+    bool ShowEmailToOthers = false);
 
 public sealed record DiscoveryFilterDto(
     int MinAge = 18,
@@ -286,3 +290,65 @@ public sealed record PhotoModerationItemDto(
     string OwnerFullName,
     string Url,
     DateTime UploadedAtUtc);
+
+public sealed record FeatureFlagDto(
+    string Key,
+    string Name,
+    string Description,
+    string Stage, // Disabled | Alpha | Beta | Live
+    string? UpdatedBy,
+    DateTime UpdatedAtUtc);
+
+public sealed record CreateFeatureFlagRequest(
+    string Key,
+    string Name,
+    string Description,
+    string Stage = "Alpha");
+
+public sealed record UpdateFeatureFlagStageRequest(string Stage);
+
+public sealed record AuditLogDto(
+    long Id,
+    DateTime TimestampUtc,
+    string Level,
+    string Source,
+    string Category,
+    string Username,
+    string IpAddress,
+    string Method,
+    string Path,
+    int StatusCode,
+    string CorrelationId,
+    string Message,
+    string PreviousHash,
+    string EntryHash);
+
+public sealed record AuditChainVerificationDto(
+    bool IsValid,
+    int TotalBlocks,
+    long? BrokenAtBlockId,
+    string? BrokenReason,
+    string LatestHash,
+    DateTime VerifiedAtUtc);
+
+public sealed record AdminDashboardStatsDto(
+    int TotalUsers,
+    int ActiveNowUsers,
+    int ActiveLast24hUsers,
+    int VerifiedUsers,
+    int NewLast7DaysUsers,
+    int FreeUsers,
+    int PlusUsers,
+    int GoldUsers,
+    int TotalMatches,
+    int TotalMessages,
+    int PendingReports,
+    int TotalReports,
+    int PendingPhotos,
+    int FeedbackCount,
+    int AlphaFeatures,
+    int BetaFeatures,
+    int LiveFeatures,
+    int AuditBlockCount,
+    bool AuditChainValid,
+    int RecentErrorCount);
