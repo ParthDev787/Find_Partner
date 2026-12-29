@@ -1,0 +1,23 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+Logs/
+Reports/
+wwwroot/uploads/
+*.db
+*.db-shm
+*.db-wal
+appsettings.Development.json
+appsettings.Local.json
+
+# Node / Angular
+node_modules/
+dist/
+.angular/
+tmp/
+coverage/
+.env
+*.log
