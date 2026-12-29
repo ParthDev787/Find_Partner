@@ -18,7 +18,7 @@ import { ToastService } from '../../core/services/toast.service';
       <div class="card w-full max-w-md bg-base-100 shadow-2xl border border-base-300">
         <div class="card-body gap-4">
           <div class="text-center">
-            <h1 class="text-3xl font-extrabold text-primary">💖 SparkMatch</h1>
+            <h1 class="text-3xl font-extrabold text-primary">💖 FindRightPerson</h1>
             <p class="text-xs opacity-70 mt-1">Modular Dating · SignalR Live · Signal E2EE Chat</p>
           </div>
 

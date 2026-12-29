@@ -25,7 +25,7 @@ interface NavLinkItem {
       <header class="navbar bg-base-100 border-b border-base-300 sticky top-0 z-30 px-4">
         <div class="flex-1 gap-3">
           <a routerLink="/discover" class="text-xl font-extrabold tracking-tight text-primary">
-            💖 SparkMatch
+            💖 FindRightPerson
           </a>
           @if (realtime.connected()) {
             <span class="badge badge-success badge-xs">Live</span>
