@@ -59,7 +59,11 @@ export const ApiEndpoints = {
     base: 'api/feedback',
     adminList: 'api/feedback/admin'
   },
+  platform: {
+    features: 'api/platform/features'
+  },
   admin: {
+    dashboard: 'api/admin/access/dashboard',
     apis: 'api/admin/access/apis',
     portalPermission: 'api/admin/access/portal-permission',
     roles: 'api/admin/access/roles',
@@ -69,7 +73,12 @@ export const ApiEndpoints = {
     userPermission: 'api/admin/access/user-permission',
     pendingPhotos: 'api/admin/access/photos/pending',
     approvePhoto: (token: string) => `api/admin/access/photos/${encodeURIComponent(token)}/approve`,
-    rejectPhoto: (token: string) => `api/admin/access/photos/${encodeURIComponent(token)}/reject`
+    rejectPhoto: (token: string) => `api/admin/access/photos/${encodeURIComponent(token)}/reject`,
+    features: 'api/admin/access/features',
+    updateFeatureStage: (key: string) => `api/admin/access/features/${encodeURIComponent(key)}/stage`,
+    auditLogs: 'api/admin/access/audit-logs',
+    verifyAuditLogs: 'api/admin/access/audit-logs/verify',
+    adminHub: '/hubs/admin'
   },
   logs: 'api/logs'
 } as const;

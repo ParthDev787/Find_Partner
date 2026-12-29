@@ -17,6 +17,8 @@ export interface UserProfileDto {
   avatarUrl?: string;
   photos: ProfilePhotoDto[];
   interests: string[];
+  email?: string | null;
+  showEmailToOthers?: boolean;
 }
 
 export interface ProfilePhotoDto {
@@ -249,4 +251,64 @@ export interface PhotoModerationItemDto {
   ownerFullName: string;
   url: string;
   uploadedAtUtc: string;
+}
+
+export type FeatureStage = 'Disabled' | 'Alpha' | 'Beta' | 'Live';
+
+export interface FeatureFlagDto {
+  key: string;
+  name: string;
+  description: string;
+  stage: FeatureStage;
+  updatedBy?: string | null;
+  updatedAtUtc: string;
+}
+
+export interface AuditLogDto {
+  id: number;
+  timestampUtc: string;
+  level: string;
+  source: string;
+  category: string;
+  username: string;
+  ipAddress: string;
+  method: string;
+  path: string;
+  statusCode: number;
+  correlationId: string;
+  message: string;
+  previousHash: string;
+  entryHash: string;
+}
+
+export interface AuditChainVerificationDto {
+  isValid: boolean;
+  totalBlocks: number;
+  brokenAtBlockId?: number | null;
+  brokenReason?: string | null;
+  latestHash: string;
+  verifiedAtUtc: string;
+}
+
+export interface AdminDashboardStatsDto {
+  totalUsers: number;
+  activeNowUsers: number;
+  activeLast24hUsers: number;
+  verifiedUsers: number;
+  newLast7DaysUsers: number;
+  freeUsers: number;
+  plusUsers: number;
+  goldUsers: number;
+  totalMatches: number;
+  totalMessages: number;
+  pendingReports: number;
+  totalReports: number;
+  pendingPhotos: number;
+  feedbackCount: number;
+  alphaFeatures: number;
+  betaFeatures: number;
+  liveFeatures: number;
+  auditBlockCount: number;
+  auditChainValid: boolean;
+  recentErrorCount: number;
 }

@@ -2,6 +2,7 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiEndpoints } from '../../core/api-client/api-endpoints';
 import { PortalApiService } from '../../core/api-client/portal-api.service';
+import { AuthStore } from '../../core/auth/auth.store';
 import { ProfilePhotoDto, UserProfileDto } from '../../core/models/api.models';
 import { environment } from '../../../environments/environment';
 import { ToastService } from '../../core/services/toast.service';
@@ -19,6 +20,31 @@ import { ToastService } from '../../core/services/toast.service';
           <!-- Profile Form -->
           <div class="md:col-span-2 card bg-base-100 border border-base-300 shadow p-5 space-y-3">
             <h2 class="font-bold text-lg">Details (&#64;{{ p.username }})</h2>
+            <div>
+              <label class="label py-0.5">
+                <span class="label-text text-xs font-bold">Email Address (Optional · Private)</span>
+                <span class="badge badge-xs font-semibold"
+                      [class.badge-success]="form.showEmailToOthers"
+                      [class.badge-outline]="!form.showEmailToOthers">
+                  {{ form.showEmailToOthers ? 'Visible to others' : 'Hidden from others' }}
+                </span>
+              </label>
+              <div class="flex flex-wrap sm:flex-nowrap items-center gap-3">
+                <input class="input input-bordered input-sm flex-1 w-full"
+                       type="email"
+                       [(ngModel)]="form.email"
+                       placeholder="Add email (optional)..." />
+                <label class="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-base-content/25 bg-base-100/70 cursor-pointer shrink-0">
+                  <span class="text-xs font-bold whitespace-nowrap">Show to others</span>
+                  <input type="checkbox"
+                         class="toggle toggle-sm toggle-primary"
+                         [(ngModel)]="form.showEmailToOthers" />
+                </label>
+              </div>
+              <p class="text-[11px] opacity-60 mt-1">
+                Login always uses <b>&#64;{{ p.username }}</b>. When OFF, nobody else can see your email.
+              </p>
+            </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input class="input input-bordered input-sm" [(ngModel)]="form.fullName" placeholder="Full Name" />
               <input class="input input-bordered input-sm" type="number" min="18" max="99" [(ngModel)]="form.age" placeholder="Age" />
@@ -40,8 +66,8 @@ import { ToastService } from '../../core/services/toast.service';
 
             <div>
               <div class="text-xs font-semibold mb-1.5">Interests</div>
-              <div class="flex flex-wrap gap-1.5">
-                @for (tag of catalog(); track tag) {
+              <div class="flex flex-wrap items-center gap-1.5">
+                @for (tag of allInterests(); track tag) {
                   <button type="button" class="badge badge-lg cursor-pointer"
                           [class.badge-primary]="hasInterest(tag)"
                           [class.badge-outline]="!hasInterest(tag)"
@@ -49,7 +75,31 @@ import { ToastService } from '../../core/services/toast.service';
                     {{ tag }}
                   </button>
                 }
+
+                <button type="button"
+                        class="badge badge-lg bg-accent text-accent-content border-2 border-base-content shadow-[2px_2px_0_var(--color-base-content)] hover:-translate-y-0.5 transition-transform cursor-pointer font-extrabold gap-1"
+                        title="Add custom interest"
+                        (click)="showAddInterest.set(!showAddInterest())">
+                  <span>{{ showAddInterest() ? '✕' : '+' }}</span>
+                  @if (!showAddInterest()) {
+                    <span class="text-xs">Add</span>
+                  }
+                </button>
               </div>
+
+              @if (showAddInterest()) {
+                <div class="flex items-center gap-2 mt-2.5 max-w-sm">
+                  <input class="input input-bordered input-sm flex-1"
+                         [(ngModel)]="newInterest"
+                         name="newInterest"
+                         maxlength="30"
+                         placeholder="Type an interest (e.g. Dancing, Cricket)..."
+                         (keydown.enter)="$event.preventDefault(); addCustomInterest()" />
+                  <button type="button" class="btn btn-primary btn-sm" (click)="addCustomInterest()">
+                    + Add
+                  </button>
+                </div>
+              }
             </div>
 
             <div class="flex justify-end pt-2">
@@ -94,15 +144,53 @@ import { ToastService } from '../../core/services/toast.service';
 })
 export class ProfilePageComponent implements OnInit {
   private readonly api = inject(PortalApiService);
+  readonly auth = inject(AuthStore);
   private readonly toast = inject(ToastService);
 
   readonly profile = signal<UserProfileDto | null>(null);
   readonly catalog = signal<string[]>([]);
+  readonly showAddInterest = signal(false);
+
+  newInterest = '';
 
   form = {
     fullName: '', age: 24, gender: 'Other', interestedIn: 'Everyone',
-    lookingFor: '', bio: '', city: '', country: 'India', occupation: '', interests: [] as string[]
+    lookingFor: '', bio: '', city: '', country: 'India', occupation: '',
+    interests: [] as string[], email: '', showEmailToOthers: false
   };
+
+  allInterests(): string[] {
+    const merged = [...this.catalog()];
+    for (const tag of this.form.interests) {
+      if (!merged.some((existing) => existing.toLowerCase() === tag.toLowerCase())) {
+        merged.push(tag);
+      }
+    }
+    return merged;
+  }
+
+  addCustomInterest(): void {
+    const trimmed = this.newInterest.trim();
+    if (!trimmed) {
+      this.toast.warning('Please enter an interest name.');
+      return;
+    }
+
+    const existing = this.allInterests().find((t) => t.toLowerCase() === trimmed.toLowerCase());
+    if (existing) {
+      if (!this.hasInterest(existing)) {
+        this.form.interests = [...this.form.interests, existing];
+      }
+      this.toast.info(`"${existing}" selected.`);
+    } else {
+      this.catalog.update((list) => [...list, trimmed]);
+      this.form.interests = [...this.form.interests, trimmed];
+      this.toast.success(`Added "${trimmed}" — click Save Changes to keep it!`);
+    }
+
+    this.newInterest = '';
+    this.showAddInterest.set(false);
+  }
 
   ngOnInit(): void {
     this.loadProfile();
@@ -123,7 +211,9 @@ export class ProfilePageComponent implements OnInit {
           city: r.data.city,
           country: r.data.country,
           occupation: r.data.occupation,
-          interests: [...r.data.interests]
+          interests: [...r.data.interests],
+          email: r.data.email || '',
+          showEmailToOthers: !!r.data.showEmailToOthers
         };
       }
     });
@@ -147,6 +237,10 @@ export class ProfilePageComponent implements OnInit {
     this.api.put<UserProfileDto>(ApiEndpoints.profiles.me, this.form).subscribe((r) => {
       if (r.success && r.data) {
         this.profile.set(r.data);
+        const session = this.auth.session();
+        if (session) {
+          this.auth.setSession({ ...session, fullName: r.data.fullName, email: r.data.email || '' });
+        }
         this.toast.success('Profile updated.');
       } else {
         this.toast.error(r.message || 'Update failed.');
