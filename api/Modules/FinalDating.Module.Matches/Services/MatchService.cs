@@ -253,7 +253,8 @@ public sealed class MatchService(
             p.AvatarUrl,
             p.Photos.Select(ph => ph.Url).ToList(),
             [],
-            90)).ToList();
+            90,
+            p.Country)).ToList();
 
         return ApiResult<IReadOnlyList<DiscoveryCardDto>>.Ok(cards);
     }

@@ -172,6 +172,11 @@ public sealed class FinalDatingDbContext(DbContextOptions<FinalDatingDbContext> 
                         "ALTER TABLE \"Profiles\" ADD COLUMN \"ShowEmailToOthers\" INTEGER NOT NULL DEFAULT 0;", ct);
                 }
 
+                await EnsureColumnAsync(conn, "PortalPermissionRules", "ControllerName",
+                    "ALTER TABLE \"PortalPermissionRules\" ADD COLUMN \"ControllerName\" TEXT NOT NULL DEFAULT '';", ct);
+                await EnsureColumnAsync(conn, "PortalPermissionRules", "RoutesSummary",
+                    "ALTER TABLE \"PortalPermissionRules\" ADD COLUMN \"RoutesSummary\" TEXT NOT NULL DEFAULT '';", ct);
+
                 await Database.ExecuteSqlRawAsync("""
                     CREATE TABLE IF NOT EXISTS "FeatureFlags" (
                         "Id" INTEGER NOT NULL CONSTRAINT "PK_FeatureFlags" PRIMARY KEY AUTOINCREMENT,
@@ -207,5 +212,26 @@ public sealed class FinalDatingDbContext(DbContextOptions<FinalDatingDbContext> 
                 if (shouldClose) await conn.CloseAsync();
             }
         }
+    }
+
+    private async Task EnsureColumnAsync(
+        System.Data.Common.DbConnection conn,
+        string tableName,
+        string columnName,
+        string alterSql,
+        CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA table_info('" + tableName + "');";
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+        await reader.DisposeAsync();
+        await using var alterCmd = conn.CreateCommand();
+        alterCmd.CommandText = alterSql;
+        await alterCmd.ExecuteNonQueryAsync(ct);
     }
 }

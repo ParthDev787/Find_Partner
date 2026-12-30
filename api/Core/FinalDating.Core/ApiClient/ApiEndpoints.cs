@@ -73,7 +73,6 @@ public static class ApiEndpoints
     public static class AdminAccess
     {
         public const string Base = "api/admin/access";
-        public const string PhotosPending = "api/admin/access/photos/pending";
     }
 
     public static class Logs

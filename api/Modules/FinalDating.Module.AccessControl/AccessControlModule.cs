@@ -14,15 +14,13 @@ public sealed class AccessControlModule : IApiModule
 
     public IReadOnlyList<ModulePermissionDescriptor> DeclaredPermissions =>
     [
-        new("admin.permissions", "Manage RBAC & Portal Access", "Configure portal rules, custom roles, and user overrides.", [PortalType.Admin]),
-        new("photos.moderate", "Moderate Profile Photos", "Approve or reject newly uploaded user photos.", [PortalType.Admin])
+        new("admin.permissions", "Manage RBAC & Portal Access", "Configure portal rules, custom roles, and user overrides.", [PortalType.Admin])
     ];
 
     public IReadOnlyList<ModuleMenuDescriptor> MenuItems =>
     [
         new("Access Matrix", "/admin/access", "key", 20, "admin.permissions", AdminOnly: true),
-        new("Roles & Users", "/admin/roles", "people", 21, "admin.permissions", AdminOnly: true),
-        new("Photo Moderation", "/admin/photos", "images", 24, "photos.moderate", AdminOnly: true)
+        new("Roles & Users", "/admin/roles", "people", 21, "admin.permissions", AdminOnly: true)
     ];
 
     public Assembly ControllerAssembly => typeof(AccessControlModule).Assembly;

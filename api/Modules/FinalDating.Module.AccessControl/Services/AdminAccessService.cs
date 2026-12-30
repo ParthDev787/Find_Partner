@@ -16,8 +16,8 @@ public sealed class AdminAccessService(
     UserManager<AppUser> userManager,
     RoleManager<AppRole> roleManager,
     IApiAccessControlService accessControl,
-    MediaStorageService mediaStorage,
     AuditChainService auditChain,
+    ModuleRegistry moduleRegistry,
     ITokenStore tokenStore,
     IConfiguration config) : FeatureServiceBase(tokenStore, config)
 {
@@ -27,9 +27,97 @@ public sealed class AdminAccessService(
             .OrderBy(r => r.ModuleCode).ThenBy(r => r.PermissionCode)
             .Select(r => new PortalPermissionRuleDto(
                 r.PermissionCode, r.ModuleCode, r.Description,
-                r.WebsiteAllowed, r.AppAllowed, r.AdminAllowed))
+                r.WebsiteAllowed, r.AppAllowed, r.AdminAllowed,
+                r.ControllerName, r.RoutesSummary))
             .ToListAsync();
         return ApiResult<IReadOnlyList<PortalPermissionRuleDto>>.Ok(rules);
+    }
+
+    public async Task<ApiResult<PortalPermissionRuleDto>> CreatePortalApiAsync(CreatePortalApiRuleRequest request)
+    {
+        var session = await GetSessionAsync();
+        var permCode = (request.PermissionCode ?? string.Empty).Trim().ToLowerInvariant();
+        var moduleCode = (request.ModuleCode ?? string.Empty).Trim().ToLowerInvariant();
+
+        if (string.IsNullOrWhiteSpace(permCode) || !permCode.Contains('.'))
+            return ApiResult<PortalPermissionRuleDto>.Fail("ValidationError", "Permission code must follow '<module>.<action>' format (e.g. events.view).");
+
+        if (string.IsNullOrWhiteSpace(moduleCode))
+            moduleCode = permCode.Split('.')[0];
+
+        if (await db.PortalPermissionRules.AnyAsync(r => r.PermissionCode == permCode))
+            return ApiResult<PortalPermissionRuleDto>.Fail("PermissionExists", $"API permission '{permCode}' already exists.");
+
+        var controllerName = (request.ControllerName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(controllerName))
+        {
+            var pascal = char.ToUpperInvariant(moduleCode[0]) + moduleCode[1..];
+            controllerName = $"{pascal}Controller";
+        }
+
+        var rule = new PortalPermissionRule
+        {
+            PermissionCode = permCode,
+            ModuleCode = moduleCode,
+            ControllerName = controllerName,
+            RoutesSummary = (request.RoutesSummary ?? string.Empty).Trim(),
+            Description = (request.Description ?? string.Empty).Trim(),
+            WebsiteAllowed = request.WebsiteAllowed,
+            AppAllowed = request.AppAllowed,
+            AdminAllowed = request.AdminAllowed
+        };
+        db.PortalPermissionRules.Add(rule);
+
+        var rolesToGrant = (request.GrantRoles ?? ["Admin"])
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Select(r => r.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var roleName in rolesToGrant)
+        {
+            if (await roleManager.RoleExistsAsync(roleName) &&
+                !await db.RolePermissionRules.AnyAsync(rp => rp.RoleName == roleName && rp.PermissionCode == permCode))
+            {
+                db.RolePermissionRules.Add(new RolePermissionRule { RoleName = roleName, PermissionCode = permCode });
+            }
+        }
+
+        await db.SaveChangesAsync();
+
+        await auditChain.AppendAsync(
+            "Info", "Admin", "AdminApiRule",
+            session?.Username ?? "admin", "admin-portal", "POST",
+            "/api/admin/access/apis", 200, null,
+            $"Added API rule '{permCode}' ({controllerName}: {rule.RoutesSummary}).");
+
+        return ApiResult<PortalPermissionRuleDto>.Ok(
+            new PortalPermissionRuleDto(
+                rule.PermissionCode, rule.ModuleCode, rule.Description,
+                rule.WebsiteAllowed, rule.AppAllowed, rule.AdminAllowed,
+                rule.ControllerName, rule.RoutesSummary),
+            $"API rule '{permCode}' added ({controllerName}).");
+    }
+
+    public async Task<ApiResult<SyncPortalApisResultDto>> SyncDiscoveredApisAsync()
+    {
+        var session = await GetSessionAsync();
+        var (added, updated, total) = await PortalApiDiscoveryHelper.SyncAsync(db, moduleRegistry);
+
+        if (added > 0 || updated > 0)
+        {
+            await auditChain.AppendAsync(
+                "Info", "Admin", "AdminApiSync",
+                session?.Username ?? "admin", "admin-portal", "POST",
+                "/api/admin/access/apis/sync", 200, null,
+                $"Synced controller APIs: {added} added, {updated} updated ({total} total).");
+        }
+
+        return ApiResult<SyncPortalApisResultDto>.Ok(
+            new SyncPortalApisResultDto(added, updated, total),
+            added > 0 || updated > 0
+                ? $"Synced controllers: {added} new API(s), {updated} updated."
+                : $"All {total} API rules are already up to date.");
     }
 
     public async Task<ApiResult<PortalPermissionRuleDto>> UpdatePortalPermissionAsync(UpdatePortalPermissionRequest request)
@@ -51,7 +139,8 @@ public sealed class AdminAccessService(
         await db.SaveChangesAsync();
         return ApiResult<PortalPermissionRuleDto>.Ok(
             new PortalPermissionRuleDto(rule.PermissionCode, rule.ModuleCode, rule.Description,
-                rule.WebsiteAllowed, rule.AppAllowed, rule.AdminAllowed),
+                rule.WebsiteAllowed, rule.AppAllowed, rule.AdminAllowed,
+                rule.ControllerName, rule.RoutesSummary),
             $"Updated '{rule.PermissionCode}' on {portal}.");
     }
 
@@ -177,57 +266,6 @@ public sealed class AdminAccessService(
 
         await db.SaveChangesAsync();
         return ApiResult<bool>.Ok(true, "User permission override saved.");
-    }
-
-    public async Task<ApiResult<IReadOnlyList<PhotoModerationItemDto>>> GetPendingPhotosAsync()
-    {
-        var photos = await db.Photos.IgnoreQueryFilters()
-            .Include(p => p.Profile).ThenInclude(pr => pr.User)
-            .AsNoTracking()
-            .Where(p => !p.IsApproved)
-            .OrderBy(p => p.UploadedAtUtc)
-            .ToListAsync();
-
-        return ApiResult<IReadOnlyList<PhotoModerationItemDto>>.Ok(photos.Select(p => new PhotoModerationItemDto(
-            EncryptToken(p.PublicGuid),
-            p.Profile.User.UserName ?? string.Empty,
-            p.Profile.User.FullName,
-            p.Url,
-            p.UploadedAtUtc)).ToList());
-    }
-
-    public async Task<ApiResult<bool>> ApprovePhotoAsync(string photoToken)
-    {
-        if (!TryDecryptToken(photoToken, out var guid)) return InvalidToken<bool>();
-
-        var photo = await db.Photos.IgnoreQueryFilters()
-            .Include(p => p.Profile)
-            .FirstOrDefaultAsync(p => p.PublicGuid == guid);
-
-        if (photo is null) return ApiResult<bool>.Fail("PhotoNotFound", "Photo not found.");
-
-        photo.IsApproved = true;
-        if (string.IsNullOrWhiteSpace(photo.Profile.AvatarUrl))
-        {
-            photo.IsMain = true;
-            photo.Profile.AvatarUrl = photo.Url;
-        }
-
-        await db.SaveChangesAsync();
-        return ApiResult<bool>.Ok(true, "Photo approved.");
-    }
-
-    public async Task<ApiResult<bool>> RejectPhotoAsync(string photoToken)
-    {
-        if (!TryDecryptToken(photoToken, out var guid)) return InvalidToken<bool>();
-
-        var photo = await db.Photos.IgnoreQueryFilters().FirstOrDefaultAsync(p => p.PublicGuid == guid);
-        if (photo is null) return ApiResult<bool>.Fail("PhotoNotFound", "Photo not found.");
-
-        await mediaStorage.DeleteImageAsync(photo.PublicId);
-        db.Photos.Remove(photo);
-        await db.SaveChangesAsync();
-        return ApiResult<bool>.Ok(true, "Photo rejected and removed.");
     }
 
     private static readonly string[] ValidStages = ["Disabled", "Alpha", "Beta", "Live"];
@@ -367,7 +405,6 @@ public sealed class AdminAccessService(
         var totalMessages = await db.ChatMessages.CountAsync();
         var totalReports = await db.SafetyReports.CountAsync();
         var pendingReports = await db.SafetyReports.CountAsync(r => r.Status == "Pending");
-        var pendingPhotos = await db.Photos.IgnoreQueryFilters().CountAsync(p => !p.IsApproved);
         var feedbackCount = await db.IssueReports.CountAsync();
 
         var alphaFeatures = await db.FeatureFlags.CountAsync(f => f.Stage == "Alpha");
@@ -391,7 +428,6 @@ public sealed class AdminAccessService(
             totalMessages,
             pendingReports,
             totalReports,
-            pendingPhotos,
             feedbackCount,
             alphaFeatures,
             betaFeatures,

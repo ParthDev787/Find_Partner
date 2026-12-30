@@ -49,7 +49,9 @@ public sealed record UserProfileDto(
     IReadOnlyList<ProfilePhotoDto> Photos,
     IReadOnlyList<string> Interests,
     string? Email = null,
-    bool ShowEmailToOthers = false);
+    bool ShowEmailToOthers = false,
+    string PlanCode = "FREE",
+    int MaxPhotos = 1);
 
 public sealed record ProfilePhotoDto(
     string EncryptedPhotoId,
@@ -76,7 +78,7 @@ public sealed record DiscoveryFilterDto(
     int MinAge = 18,
     int MaxAge = 60,
     string PreferredGender = "Everyone",
-    double MaxDistanceKm = 250,
+    double MaxDistanceKm = 20000,
     string? InterestFilter = null,
     string OrderBy = "compatibility",
     int Page = 1,
@@ -106,7 +108,8 @@ public sealed record DiscoveryCardDto(
     string? AvatarUrl,
     IReadOnlyList<string> Photos,
     IReadOnlyList<string> Interests,
-    int CompatibilityScore);
+    int CompatibilityScore,
+    string Country = "");
 
 public sealed record SwipeRequest(string TargetUserToken, string Action);
 
@@ -201,7 +204,8 @@ public sealed record SubscriptionPlanDto(
     int DailyLikesLimit,
     int SuperLikesPerWeek,
     bool SeeWhoLikedYou,
-    IReadOnlyList<string> Features);
+    IReadOnlyList<string> Features,
+    int MaxPhotos = 1);
 
 public sealed record UserSubscriptionDto(
     string PlanCode,
@@ -212,7 +216,8 @@ public sealed record UserSubscriptionDto(
     int WeeklySuperLikesUsed,
     int SuperLikesPerWeek,
     bool SeeWhoLikedYou,
-    DateTime? ExpiresAtUtc);
+    DateTime? ExpiresAtUtc,
+    int MaxPhotos = 1);
 
 public sealed record SubscribeRequest(string PlanCode);
 
@@ -261,7 +266,25 @@ public sealed record PortalPermissionRuleDto(
     string Description,
     bool WebsiteAllowed,
     bool AppAllowed,
-    bool AdminAllowed);
+    bool AdminAllowed,
+    string ControllerName = "",
+    string RoutesSummary = "");
+
+public sealed record CreatePortalApiRuleRequest(
+    string PermissionCode,
+    string ModuleCode,
+    string ControllerName,
+    string RoutesSummary,
+    string Description,
+    bool WebsiteAllowed = true,
+    bool AppAllowed = true,
+    bool AdminAllowed = false,
+    IReadOnlyList<string>? GrantRoles = null);
+
+public sealed record SyncPortalApisResultDto(
+    int AddedCount,
+    int UpdatedCount,
+    int TotalRules);
 
 public sealed record UpdatePortalPermissionRequest(string PermissionCode, string Portal, bool IsAllowed);
 
@@ -283,13 +306,6 @@ public sealed record AdminUserAccessDto(
 public sealed record AssignUserRoleRequest(string EncryptedUserId, string RoleName, bool Assign = true);
 
 public sealed record UpdateUserPermissionRequest(string EncryptedUserId, string PermissionCode, bool IsGranted);
-
-public sealed record PhotoModerationItemDto(
-    string EncryptedPhotoId,
-    string OwnerUsername,
-    string OwnerFullName,
-    string Url,
-    DateTime UploadedAtUtc);
 
 public sealed record FeatureFlagDto(
     string Key,
@@ -344,7 +360,6 @@ public sealed record AdminDashboardStatsDto(
     int TotalMessages,
     int PendingReports,
     int TotalReports,
-    int PendingPhotos,
     int FeedbackCount,
     int AlphaFeatures,
     int BetaFeatures,

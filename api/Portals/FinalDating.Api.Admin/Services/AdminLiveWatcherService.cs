@@ -95,9 +95,6 @@ public sealed class AdminLiveWatcherService(
         var pendingReports = await db.SafetyReports.CountAsync(r => r.Status == "Pending", ct);
         var maxReportId = reportCount > 0 ? await db.SafetyReports.MaxAsync(r => r.Id, ct) : 0;
 
-        var totalPhotos = await db.Photos.IgnoreQueryFilters().CountAsync(ct);
-        var pendingPhotos = await db.Photos.IgnoreQueryFilters().CountAsync(p => !p.IsApproved, ct);
-
         var feedbackCount = await db.IssueReports.CountAsync(ct);
         var maxFeedbackId = feedbackCount > 0 ? await db.IssueReports.MaxAsync(f => f.Id, ct) : 0;
 
@@ -120,7 +117,6 @@ public sealed class AdminLiveWatcherService(
             ["roles"] = $"{userCount}|{maxUserId}|{rolesCount}|{userRoleCount}|{rolePermCount}",
             ["apis"] = $"{portalRuleCount}|{portalRules}",
             ["safety"] = $"{reportCount}|{pendingReports}|{maxReportId}",
-            ["photos"] = $"{totalPhotos}|{pendingPhotos}",
             ["feedback"] = $"{feedbackCount}|{maxFeedbackId}",
             ["features"] = string.Join(",", flags),
             ["audit"] = $"{auditCount}|{maxAuditId}"

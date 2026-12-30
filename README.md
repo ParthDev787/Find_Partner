@@ -298,6 +298,45 @@ On first startup, `DbSeeder` automatically initializes roles, portal/role permis
 
 ---
 
+## Extending FindRightPerson: Adding a New API Module & Controller
+
+When future developers add new backend APIs, follow this modular file structure so **Portal RBAC**, **Swagger/OpenAPI**, **Audit Logging**, and **Admin Portal APIs (`/admin/apis`)** automatically recognize and control the endpoints:
+
+### Standard Folder & File Layout
+
+```text
+api/
+├── Core/FinalDating.Core/
+│   ├── ApiClient/ApiEndpoints.cs             # 1. Route constants (e.g. ApiEndpoints.Events.Base = "api/events")
+│   └── DTOs/AllDtos.cs                       # 2. Request / Response sealed records
+└── Modules/FinalDating.Module.<Name>/
+    ├── <Name>Module.cs                       # 3. IApiModule metadata + DeclaredPermissions + DI registration
+    ├── Services/<Name>Service.cs             # 4. Business logic (inherit FeatureServiceBase)
+    └── Controllers/<Name>Controller.cs       # 5. Endpoints (inherit EnvelopeControllerBase + [RequireApiPermission])
+```
+
+### Step-by-Step Guide
+
+1. **Add Route Constants & DTOs** in [ApiEndpoints.cs](file:///d:/Parth/P/finle_dating_app/api/Core/FinalDating.Core/ApiClient/ApiEndpoints.cs) and [AllDtos.cs](file:///d:/Parth/P/finle_dating_app/api/Core/FinalDating.Core/DTOs/AllDtos.cs).
+2. **Create `<Name>Service`** inheriting `FeatureServiceBase` and returning `ApiResult<T>`.
+3. **Create `<Name>Controller`** inheriting `EnvelopeControllerBase`:
+   ```csharp
+   [Authorize]
+   [Route(ApiEndpoints.Events.Base)]
+   public sealed class EventsController(EventsService service) : EnvelopeControllerBase
+   {
+       [HttpGet]
+       [RequireApiPermission("events.view")]
+       public async Task<ActionResult<ApiResponseEnvelope<IReadOnlyList<EventDto>>>> GetAll() =>
+           Envelope(await service.GetAllAsync());
+   }
+   ```
+4. **Create `<Name>Module : IApiModule`** declaring `ModuleCode`, `SupportedPortals`, `DeclaredPermissions` (default Website/App/Admin visibility), and `ConfigureServices(...)`.
+5. **Register in Portal Host(s)**: Add the `<ProjectReference>` in `FinalDating.Api.Website.csproj` (and `Admin` / `App` as needed) and chain `.AddFeatureModule<<Name>Module>(registry, mvc)` in `Program.cs`.
+6. **Auto-Discovery & Admin Control**: On startup (or by clicking **↻ Sync Controllers** in `/admin/apis`), `PortalApiDiscoveryHelper` automatically scans `[RequireApiPermission]` routes, records `ControllerName` + `RoutesSummary`, and lets Admins toggle portal access live or pre-register rules via **+ Add New API**.
+
+---
+
 ## Configuration
 
 Each portal reads standard ASP.NET Core configuration from `appsettings.json` (or environment variables / user secrets):
