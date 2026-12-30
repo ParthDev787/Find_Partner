@@ -19,8 +19,7 @@ public static class DbSeeder
     [
         .. DefaultMemberPermissions,
         "safety.moderate",
-        "feedback.moderate",
-        "photos.moderate"
+        "feedback.moderate"
     ];
 
     public static readonly string[] DefaultAdminPermissions =
@@ -103,7 +102,12 @@ public static class DbSeeder
         await EnsureRolePermsAsync(db, "Member", DefaultMemberPermissions);
         await EnsureRolePermsAsync(db, "Moderator", DefaultModeratorPermissions);
         await EnsureRolePermsAsync(db, "Admin", DefaultAdminPermissions);
+
         await db.SaveChangesAsync();
+
+        // Clean up retired admin photo moderation rule (concurrency-safe atomic delete)
+        await db.PortalPermissionRules.Where(p => p.PermissionCode == "photos.moderate").ExecuteDeleteAsync();
+        await db.RolePermissionRules.Where(r => r.PermissionCode == "photos.moderate").ExecuteDeleteAsync();
     }
 
     private static async Task EnsureRolePermsAsync(FinalDatingDbContext db, string role, IEnumerable<string> codes)
@@ -134,6 +138,7 @@ public static class DbSeeder
                 SeeWhoLikedYou = false,
                 FeaturesJson = JsonSerializer.Serialize(new[]
                 {
+                    "1 profile photo upload",
                     "25 daily swipes",
                     "1 Super Like per week",
                     "E2EE real-time SignalR chat",
@@ -150,6 +155,7 @@ public static class DbSeeder
                 SeeWhoLikedYou = false,
                 FeaturesJson = JsonSerializer.Serialize(new[]
                 {
+                    "Up to 3 profile photo uploads",
                     "100 daily swipes",
                     "5 Super Likes per week",
                     "Extended distance & interest filters",
@@ -166,6 +172,7 @@ public static class DbSeeder
                 SeeWhoLikedYou = true,
                 FeaturesJson = JsonSerializer.Serialize(new[]
                 {
+                    "Up to 5 profile photo uploads",
                     "Unlimited daily swipes",
                     "25 Super Likes per week",
                     "See Who Liked You unlocked",

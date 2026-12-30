@@ -305,6 +305,7 @@ public static class PortalHostExtensions
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<AppRole>>();
         await DbSeeder.SeedAsync(db, userManager, roleManager, registry);
+        await PortalApiDiscoveryHelper.SyncAsync(db, registry);
     }
 
     private sealed class NullRealtimeNotifier : IRealtimeNotifier

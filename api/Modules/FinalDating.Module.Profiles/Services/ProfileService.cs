@@ -39,9 +39,10 @@ public sealed class ProfileService(
             .AsNoTracking()
             .FirstOrDefaultAsync(p => p.UserId == session.UserId);
 
+        var (planCode, maxPhotos) = await GetUserPlanPhotoLimitAsync(session.UserId);
         return profile is null
             ? ApiResult<UserProfileDto>.Fail("ProfileNotFound", "Profile not found.")
-            : ApiResult<UserProfileDto>.Ok(ToDto(profile, 0, includeUnapproved: true, isOwner: true));
+            : ApiResult<UserProfileDto>.Ok(ToDto(profile, 0, includeUnapproved: true, isOwner: true, planCode, maxPhotos));
     }
 
     public async Task<ApiResult<UserProfileDto>> GetByTokenAsync(string encryptedToken)
@@ -168,7 +169,8 @@ public sealed class ProfileService(
             request.Interests.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => i.Trim()).Distinct().ToList());
 
         await db.SaveChangesAsync();
-        return ApiResult<UserProfileDto>.Ok(ToDto(profile, 0, includeUnapproved: true, isOwner: true), "Profile updated.");
+        var (planCode, maxPhotos) = await GetUserPlanPhotoLimitAsync(session.UserId);
+        return ApiResult<UserProfileDto>.Ok(ToDto(profile, 0, includeUnapproved: true, isOwner: true, planCode, maxPhotos), "Profile updated.");
     }
 
     public async Task<ApiResult<ProfilePhotoDto>> UploadPhotoAsync(IFormFile file)
@@ -184,15 +186,24 @@ public sealed class ProfileService(
         if (profile is null)
             return ApiResult<ProfilePhotoDto>.Fail("ProfileNotFound", "Profile not found.");
 
-        if (profile.Photos.Count >= ParameterPolicies.MaxPhotosPerProfile)
-            return ApiResult<ProfilePhotoDto>.Fail("PhotoLimitReached", $"Maximum {ParameterPolicies.MaxPhotosPerProfile} photos allowed.");
+        var (planCode, maxPhotos) = await GetUserPlanPhotoLimitAsync(session.UserId);
+        if (profile.Photos.Count >= maxPhotos)
+        {
+            var limitMsg = planCode switch
+            {
+                "FREE" => $"Basic (Free) plan allows {maxPhotos} photo. Upgrade to Plus (3) or Gold (5) to upload more!",
+                "PLUS" => $"Plus plan allows up to {maxPhotos} photos. Upgrade to Gold (5) to upload more!",
+                _ => $"Maximum {maxPhotos} photos allowed on the {planCode} plan."
+            };
+            return ApiResult<ProfilePhotoDto>.Fail("PhotoLimitReached", limitMsg);
+        }
 
         var (url, publicId, err) = await mediaStorage.UploadImageAsync(file);
         if (err is not null)
             return ApiResult<ProfilePhotoDto>.Fail("UploadFailed", err);
 
-        var autoApprove = session.IsModerator || profile.Photos.Count == 0;
-        var isMain = autoApprove && !profile.Photos.Any(p => p.IsMain && p.IsApproved);
+        // Uploaded photos are immediately active so users can set any uploaded photo as Main without waiting for admin approval.
+        var isMain = !profile.Photos.Any(p => p.IsMain);
 
         var photo = new ProfilePhoto
         {
@@ -200,17 +211,16 @@ public sealed class ProfileService(
             Url = url,
             PublicId = publicId,
             IsMain = isMain,
-            IsApproved = autoApprove
+            IsApproved = true
         };
 
         db.Photos.Add(photo);
         if (isMain) profile.AvatarUrl = url;
         await db.SaveChangesAsync();
 
-        var msg = autoApprove ? "Photo uploaded." : "Photo uploaded and queued for moderator approval.";
         return ApiResult<ProfilePhotoDto>.Ok(
             new ProfilePhotoDto(EncryptToken(photo.PublicGuid), photo.Url, photo.IsMain, photo.IsApproved, photo.UploadedAtUtc),
-            msg);
+            "Photo uploaded.");
     }
 
     public async Task<ApiResult<bool>> SetMainPhotoAsync(string encryptedPhotoId)
@@ -229,9 +239,15 @@ public sealed class ProfileService(
         if (target is null)
             return ApiResult<bool>.Fail("PhotoNotFound", "Photo not found.");
 
-        if (!target.IsApproved)
-            return ApiResult<bool>.Fail("PhotoUnapproved", "Only approved photos can be set as your main avatar.");
+        var (planCode, maxPhotos) = await GetUserPlanPhotoLimitAsync(session.UserId);
+        if (photos.Count > maxPhotos)
+        {
+            return ApiResult<bool>.Fail(
+                "PlanDowngradedPhotoLock",
+                $"Your current {planCode} plan allows {maxPhotos} photo{(maxPhotos > 1 ? "s" : "")}, but you have {photos.Count} saved from your previous plan. Remove extra photos (or remove all and upload a new one), or upgrade to change your main photo.");
+        }
 
+        target.IsApproved = true;
         foreach (var p in photos) p.IsMain = p.Id == target.Id;
         var profile = await db.Profiles.FirstAsync(p => p.UserId == session.UserId);
         profile.AvatarUrl = target.Url;
@@ -248,17 +264,31 @@ public sealed class ProfileService(
         if (!TryDecryptToken(encryptedPhotoId, out var photoGuid))
             return InvalidToken<bool>();
 
-        var photo = await db.Photos.IgnoreQueryFilters()
-            .FirstOrDefaultAsync(p => p.PublicGuid == photoGuid && p.UserId == session.UserId);
+        var photos = await db.Photos.IgnoreQueryFilters()
+            .Where(p => p.UserId == session.UserId)
+            .ToListAsync();
 
+        var photo = photos.FirstOrDefault(p => p.PublicGuid == photoGuid);
         if (photo is null)
             return ApiResult<bool>.Fail("PhotoNotFound", "Photo not found.");
 
-        if (photo.IsMain)
+        var (_, maxPhotos) = await GetUserPlanPhotoLimitAsync(session.UserId);
+        var isOverPlanLimit = photos.Count > maxPhotos;
+        var isLastPhoto = photos.Count == 1;
+
+        if (photo.IsMain && !isOverPlanLimit && !isLastPhoto)
             return ApiResult<bool>.Fail("CannotDeleteMain", "Select another main photo before deleting this one.");
 
         await mediaStorage.DeleteImageAsync(photo.PublicId);
         db.Photos.Remove(photo);
+
+        if (photo.IsMain)
+        {
+            // Clear AvatarUrl without auto-promoting another photo while downgraded or empty.
+            var profile = await db.Profiles.FirstAsync(p => p.UserId == session.UserId);
+            profile.AvatarUrl = null;
+        }
+
         await db.SaveChangesAsync();
 
         return ApiResult<bool>.Ok(true, "Photo deleted.");
@@ -267,7 +297,21 @@ public sealed class ProfileService(
     public Task<ApiResult<IReadOnlyList<string>>> GetInterestsCatalogAsync() =>
         Task.FromResult(ApiResult<IReadOnlyList<string>>.Ok(CatalogInterests));
 
-    private UserProfileDto ToDto(UserProfile p, double distanceKm, bool includeUnapproved, bool isOwner = false)
+    private async Task<(string PlanCode, int MaxPhotos)> GetUserPlanPhotoLimitAsync(long userId)
+    {
+        var sub = await db.UserSubscriptions.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.UserId == userId && s.Status == "Active");
+        var planCode = string.IsNullOrWhiteSpace(sub?.PlanCode) ? "FREE" : sub.PlanCode.Trim().ToUpperInvariant();
+        return (planCode, ParameterPolicies.GetMaxPhotosForPlan(planCode));
+    }
+
+    private UserProfileDto ToDto(
+        UserProfile p,
+        double distanceKm,
+        bool includeUnapproved,
+        bool isOwner = false,
+        string planCode = "FREE",
+        int maxPhotos = 1)
     {
         var interests = JsonSerializer.Deserialize<List<string>>(p.InterestsJson) ?? [];
         var photos = p.Photos
@@ -282,9 +326,12 @@ public sealed class ProfileService(
             ? p.User.Email
             : null;
 
+        // Private login @username is sensitive and must only be returned to the profile owner.
+        var visibleUsername = isOwner ? (p.User.UserName ?? string.Empty) : string.Empty;
+
         return new UserProfileDto(
             EncryptToken(p.User.PublicGuid),
-            p.User.UserName ?? string.Empty,
+            visibleUsername,
             p.User.FullName,
             p.Age,
             p.Gender,
@@ -302,6 +349,8 @@ public sealed class ProfileService(
             photos,
             interests,
             visibleEmail,
-            p.ShowEmailToOthers);
+            p.ShowEmailToOthers,
+            planCode,
+            maxPhotos);
     }
 }

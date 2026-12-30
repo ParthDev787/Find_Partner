@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FinalDating.Core.ApiClient;
 using FinalDating.Core.Auth;
+using FinalDating.Core.Common;
 using FinalDating.Core.DTOs;
 using FinalDating.Data;
 using FinalDating.Data.Entities;
@@ -26,7 +27,8 @@ public sealed class SubscriptionService(
                 p.DailyLikesLimit,
                 p.SuperLikesPerWeek,
                 p.SeeWhoLikedYou,
-                JsonSerializer.Deserialize<List<string>>(p.FeaturesJson) ?? []))
+                JsonSerializer.Deserialize<List<string>>(p.FeaturesJson) ?? [],
+                ParameterPolicies.GetMaxPhotosForPlan(p.Code)))
             .ToList();
 
         return ApiResult<IReadOnlyList<SubscriptionPlanDto>>.Ok(plans);
@@ -59,7 +61,8 @@ public sealed class SubscriptionService(
             weeklySuperUsed,
             plan.SuperLikesPerWeek,
             plan.SeeWhoLikedYou,
-            sub?.ExpiresAtUtc));
+            sub?.ExpiresAtUtc,
+            ParameterPolicies.GetMaxPhotosForPlan(plan.Code)));
     }
 
     public async Task<ApiResult<UserSubscriptionDto>> SubscribeAsync(SubscribeRequest request)

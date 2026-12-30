@@ -135,7 +135,8 @@ public sealed class DiscoveryService(
                 c.AvatarUrl ?? photos.FirstOrDefault(),
                 photos,
                 interests,
-                score));
+                score,
+                c.Country));
         }
 
         var ordered = filter.OrderBy.Equals("lastActive", StringComparison.OrdinalIgnoreCase)

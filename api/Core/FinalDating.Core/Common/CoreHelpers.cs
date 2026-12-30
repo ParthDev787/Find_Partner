@@ -9,7 +9,18 @@ public static class ParameterPolicies
 {
     public const int MinAllowedAge = 18;
     public const int MaxAllowedAge = 99;
-    public const int MaxPhotosPerProfile = 6;
+    public const int MaxPhotosPerProfile = 5;
+    public const int MaxPhotosFree = 1;
+    public const int MaxPhotosPlus = 3;
+    public const int MaxPhotosGold = 5;
+
+    public static int GetMaxPhotosForPlan(string? planCode) =>
+        (planCode ?? "FREE").Trim().ToUpperInvariant() switch
+        {
+            "GOLD" => MaxPhotosGold,
+            "PLUS" => MaxPhotosPlus,
+            _ => MaxPhotosFree
+        };
     public const int MaxFeedbackImages = 3;
     public const int MaxFeedbackImageBytes = 200 * 1024; // 200 KB
     public const long MaxFeedbackVideoBytes = 25 * 1024 * 1024; // 25 MB

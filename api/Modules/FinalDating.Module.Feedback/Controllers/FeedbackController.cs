@@ -20,6 +20,7 @@ public sealed class FeedbackController(FeedbackService service) : EnvelopeContro
 
     [AllowAnonymous]
     [EnableRateLimiting("ReportLimiter")]
+    [RequireApiPermission("feedback.submit")]
     [HttpPost]
     public async Task<ActionResult<ApiResponseEnvelope<FeedbackSubmissionDto>>> Submit([FromForm] SubmitFeedbackForm form) =>
         Envelope(await service.SubmitAsync(form, HttpContext.Connection.RemoteIpAddress?.ToString()));

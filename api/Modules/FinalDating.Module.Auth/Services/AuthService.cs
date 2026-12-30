@@ -83,7 +83,6 @@ public sealed class AuthService(
 
         await userManager.AddToRoleAsync(user, "Member");
 
-        var defaultAvatar = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=600";
         var profile = new UserProfile
         {
             UserId = user.Id,
@@ -92,10 +91,9 @@ public sealed class AuthService(
             InterestedIn = string.IsNullOrWhiteSpace(request.InterestedIn) ? "Everyone" : request.InterestedIn.Trim(),
             City = string.IsNullOrWhiteSpace(request.City) ? "Mumbai" : request.City.Trim(),
             Country = string.IsNullOrWhiteSpace(request.Country) ? "India" : request.Country.Trim(),
-            AvatarUrl = defaultAvatar,
+            AvatarUrl = null,
             DiscoveryPreferredGender = string.IsNullOrWhiteSpace(request.InterestedIn) ? "Everyone" : request.InterestedIn.Trim()
         };
-        profile.Photos.Add(new ProfilePhoto { UserId = user.Id, Url = defaultAvatar, IsMain = true, IsApproved = true });
         db.Profiles.Add(profile);
         db.UserSubscriptions.Add(new UserSubscription { UserId = user.Id, PlanCode = "FREE", Status = "Active" });
         await db.SaveChangesAsync();
@@ -138,11 +136,13 @@ public sealed class AuthService(
         return ApiResult<AuthResponseDto>.Ok(response, "Signed in successfully.");
     }
 
+    private string RefreshCookieName => $"refreshToken_{accessControl.CurrentPortal}";
+
     public async Task<ApiResult<AuthResponseDto>> RefreshAsync(string? bodyRefreshToken, HttpRequest? httpRequest, HttpResponse? httpResponse)
     {
         var token = !string.IsNullOrWhiteSpace(bodyRefreshToken)
             ? bodyRefreshToken
-            : httpRequest?.Cookies["refreshToken"];
+            : httpRequest?.Cookies[RefreshCookieName] ?? httpRequest?.Cookies["refreshToken"];
 
         if (string.IsNullOrWhiteSpace(token))
             return ApiResult<AuthResponseDto>.Fail("MissingRefreshToken", "Refresh token was not supplied.");
@@ -168,6 +168,7 @@ public sealed class AuthService(
                     .SetProperty(u => u.RefreshTokenExpiryUtc, (DateTime?)null));
         }
 
+        httpResponse?.Cookies.Delete(RefreshCookieName);
         httpResponse?.Cookies.Delete("refreshToken");
         return ApiResult<bool>.Ok(true, "Logged out.");
     }
@@ -209,7 +210,8 @@ public sealed class AuthService(
         user.RefreshTokenExpiryUtc = refreshExpiry;
         await userManager.UpdateAsync(user);
 
-        httpResponse?.Cookies.Append("refreshToken", refreshToken, new CookieOptions
+        httpResponse?.Cookies.Delete("refreshToken");
+        httpResponse?.Cookies.Append(RefreshCookieName, refreshToken, new CookieOptions
         {
             HttpOnly = true,
             SameSite = SameSiteMode.Lax,

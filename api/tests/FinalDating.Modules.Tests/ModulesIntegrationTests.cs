@@ -75,11 +75,13 @@ internal sealed class TestFixture : IAsyncDisposable
 
         var registry = new ModuleRegistry();
         registry.Register(new AuthModule());
+        registry.Register(new ProfilesModule());
         registry.Register(new DiscoveryModule());
         registry.Register(new MatchesModule());
         registry.Register(new ChatModule());
         registry.Register(new SubscriptionsModule());
         registry.Register(new SafetyModule());
+        registry.Register(new FeedbackModule());
         registry.Register(new AccessControlModule());
 
         services.AddSingleton(registry);
@@ -264,41 +266,177 @@ public sealed class ModulesIntegrationTests
     }
 
     [Fact]
-    public async Task Admin_PhotoModeration_ShouldApprovePendingPhoto()
+    public async Task Profile_PhotoUpload_ShouldAutoApprove_AndEnforcePlanLimits_1_3_5()
     {
         await using var fx = new TestFixture();
-        fx.SignInAs("priya_nair");
+        fx.SignInAs("priya_nair"); // seeded as FREE with 1 seeded photo
         var profiles = fx.Provider.GetRequiredService<ProfileService>();
+        var subs = fx.Provider.GetRequiredService<SubscriptionService>();
 
         var pngBytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
-        var photoFile = new FormFile(new MemoryStream(pngBytes), 0, pngBytes.Length, "file", "second.png")
+        IFormFile MakePhoto(string name) => new FormFile(new MemoryStream(pngBytes), 0, pngBytes.Length, "file", name)
         {
             Headers = new HeaderDictionary(),
             ContentType = "image/png"
         };
 
-        var uploaded = await profiles.UploadPhotoAsync(photoFile);
-        uploaded.Success.Should().BeTrue();
-        uploaded.Data!.IsApproved.Should().BeFalse();
+        // Basic (FREE) allows 1 photo max — already has 1 seeded photo
+        var freeSecond = await profiles.UploadPhotoAsync(MakePhoto("p2.png"));
+        freeSecond.Success.Should().BeFalse();
+        freeSecond.ErrorCode.Should().Be("PhotoLimitReached");
 
-        fx.SignInAs("admin");
-        var admin = fx.Provider.GetRequiredService<AdminAccessService>();
-        var pending = await admin.GetPendingPhotosAsync();
-        pending.Data!.Should().Contain(p => p.OwnerUsername == "priya_nair");
+        // Upgrade to PLUS -> allows up to 3 photos, auto-approved & can be set as Main directly
+        (await subs.SubscribeAsync(new SubscribeRequest("PLUS"))).Success.Should().BeTrue();
+        var plus2 = await profiles.UploadPhotoAsync(MakePhoto("p2.png"));
+        plus2.Success.Should().BeTrue();
+        plus2.Data!.IsApproved.Should().BeTrue();
+        (await profiles.SetMainPhotoAsync(plus2.Data.EncryptedPhotoId)).Success.Should().BeTrue();
 
-        UrlTokenProtector.TryDecryptGuid(uploaded.Data.EncryptedPhotoId, out var expectedGuid).Should().BeTrue();
-        var matchingPending = pending.Data!.First(p =>
-            UrlTokenProtector.TryDecryptGuid(p.EncryptedPhotoId, out var g) && g == expectedGuid);
+        var plus3 = await profiles.UploadPhotoAsync(MakePhoto("p3.png"));
+        plus3.Success.Should().BeTrue();
+        plus3.Data!.IsApproved.Should().BeTrue();
 
-        var approved = await admin.ApprovePhotoAsync(matchingPending.EncryptedPhotoId);
-        approved.Success.Should().BeTrue();
+        var plus4 = await profiles.UploadPhotoAsync(MakePhoto("p4.png"));
+        plus4.Success.Should().BeFalse();
+        plus4.ErrorCode.Should().Be("PhotoLimitReached");
 
-        var afterPending = await admin.GetPendingPhotosAsync();
-        afterPending.Data!.Select(p =>
+        // Upgrade to GOLD -> allows up to 5 photos
+        (await subs.SubscribeAsync(new SubscribeRequest("GOLD"))).Success.Should().BeTrue();
+        (await profiles.UploadPhotoAsync(MakePhoto("p4.png"))).Success.Should().BeTrue();
+        (await profiles.UploadPhotoAsync(MakePhoto("p5.png"))).Success.Should().BeTrue();
+
+        var gold6 = await profiles.UploadPhotoAsync(MakePhoto("p6.png"));
+        gold6.Success.Should().BeFalse();
+        gold6.ErrorCode.Should().Be("PhotoLimitReached");
+    }
+
+    [Fact]
+    public async Task MultiAccount_ConcurrentMainPhotoChanges_ShouldStayStrictlyIsolatedPerUser()
+    {
+        await using var fx = new TestFixture();
+        var profiles = fx.Provider.GetRequiredService<ProfileService>();
+
+        var pngBytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+        IFormFile MakePhoto(string name) => new FormFile(new MemoryStream(pngBytes), 0, pngBytes.Length, "file", name)
         {
-            UrlTokenProtector.TryDecryptGuid(p.EncryptedPhotoId, out var g);
-            return g;
-        }).Should().NotContain(expectedGuid);
+            Headers = new HeaderDictionary(),
+            ContentType = "image/png"
+        };
+
+        // 1. Capture Admin's initial Main photo on the device
+        fx.SignInAs("admin");
+        var adminInitial = await profiles.GetMyProfileAsync();
+        adminInitial.Success.Should().BeTrue();
+        var adminOriginalAvatar = adminInitial.Data!.AvatarUrl;
+
+        // 2. Simultaneously in another account on the same device (alex, GOLD), upload and switch Main photo
+        fx.SignInAs("alex");
+        var alexBefore = await profiles.GetMyProfileAsync();
+        var alexUploaded = await profiles.UploadPhotoAsync(MakePhoto("alex-new.png"));
+        alexUploaded.Success.Should().BeTrue();
+
+        var alexSetMain = await profiles.SetMainPhotoAsync(alexUploaded.Data!.EncryptedPhotoId);
+        alexSetMain.Success.Should().BeTrue();
+
+        var alexAfter = await profiles.GetMyProfileAsync();
+        alexAfter.Data!.AvatarUrl.Should().Be(alexUploaded.Data.Url);
+        alexAfter.Data.AvatarUrl.Should().NotBe(alexBefore.Data!.AvatarUrl);
+
+        // 3. Switch back to Admin — Admin's Main photo MUST remain untouched
+        fx.SignInAs("admin");
+        var adminAfterAlexChange = await profiles.GetMyProfileAsync();
+        adminAfterAlexChange.Data!.AvatarUrl.Should().Be(adminOriginalAvatar);
+        adminAfterAlexChange.Data.AvatarUrl.Should().NotBe(alexUploaded.Data.Url);
+
+        // 4. Admin uploads & switches Admin's own Main photo — Alex's Main photo MUST remain untouched
+        var adminUploaded = await profiles.UploadPhotoAsync(MakePhoto("admin-new.png"));
+        adminUploaded.Success.Should().BeTrue();
+        (await profiles.SetMainPhotoAsync(adminUploaded.Data!.EncryptedPhotoId)).Success.Should().BeTrue();
+
+        var adminAfterOwnChange = await profiles.GetMyProfileAsync();
+        adminAfterOwnChange.Data!.AvatarUrl.Should().Be(adminUploaded.Data.Url);
+
+        fx.SignInAs("alex");
+        var alexFinal = await profiles.GetMyProfileAsync();
+        alexFinal.Data!.AvatarUrl.Should().Be(alexUploaded.Data.Url);
+    }
+
+    [Fact]
+    public async Task PlanDowngrade_ShouldKeepExtraPhotos_LockSetMain_AndUnlockAfterRemovingAll()
+    {
+        await using var fx = new TestFixture();
+        fx.SignInAs("priya_nair"); // FREE with 1 seeded photo
+        var profiles = fx.Provider.GetRequiredService<ProfileService>();
+        var subs = fx.Provider.GetRequiredService<SubscriptionService>();
+
+        var pngBytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+        IFormFile MakePhoto(string name) => new FormFile(new MemoryStream(pngBytes), 0, pngBytes.Length, "file", name)
+        {
+            Headers = new HeaderDictionary(),
+            ContentType = "image/png"
+        };
+
+        // 1. Upgrade FREE -> PLUS, upload 2 more (total = 3 photos)
+        (await subs.SubscribeAsync(new SubscribeRequest("PLUS"))).Success.Should().BeTrue();
+        var p2 = await profiles.UploadPhotoAsync(MakePhoto("plus2.png"));
+        var p3 = await profiles.UploadPhotoAsync(MakePhoto("plus3.png"));
+        p2.Success.Should().BeTrue();
+        p3.Success.Should().BeTrue();
+
+        // 2. Cancel plan back to FREE (Basic: 1 max) -> all 3 remain visible
+        (await subs.SubscribeAsync(new SubscribeRequest("FREE"))).Success.Should().BeTrue();
+        var downgraded = await profiles.GetMyProfileAsync();
+        downgraded.Data!.PlanCode.Should().Be("FREE");
+        downgraded.Data.MaxPhotos.Should().Be(1);
+        downgraded.Data.Photos.Should().HaveCount(3);
+
+        // 3. Uploading new photo blocked & changing Main photo LOCKED while 3 > 1
+        var blockedUpload = await profiles.UploadPhotoAsync(MakePhoto("blocked.png"));
+        blockedUpload.Success.Should().BeFalse();
+        blockedUpload.ErrorCode.Should().Be("PhotoLimitReached");
+
+        var lockedMain = await profiles.SetMainPhotoAsync(p2.Data!.EncryptedPhotoId);
+        lockedMain.Success.Should().BeFalse();
+        lockedMain.ErrorCode.Should().Be("PlanDowngradedPhotoLock");
+
+        // 4. Remove ALL 3 photos (including Main), then upload 1 new photo -> automatically becomes Main
+        foreach (var ph in downgraded.Data.Photos)
+        {
+            var del = await profiles.DeletePhotoAsync(ph.EncryptedPhotoId);
+            del.Success.Should().BeTrue();
+        }
+
+        var emptyProfile = await profiles.GetMyProfileAsync();
+        emptyProfile.Data!.Photos.Should().BeEmpty();
+        emptyProfile.Data.AvatarUrl.Should().BeNull();
+
+        var freshMain = await profiles.UploadPhotoAsync(MakePhoto("fresh-main.png"));
+        freshMain.Success.Should().BeTrue();
+        freshMain.Data!.IsMain.Should().BeTrue();
+        freshMain.Data.IsApproved.Should().BeTrue();
+
+        var afterFresh = await profiles.GetMyProfileAsync();
+        afterFresh.Data!.AvatarUrl.Should().Be(freshMain.Data.Url);
+
+        // 5. GOLD (5 photos) -> PLUS (3 max) keeps 5, locks Main, unlocks after removing 2
+        (await subs.SubscribeAsync(new SubscribeRequest("GOLD"))).Success.Should().BeTrue();
+        var g2 = await profiles.UploadPhotoAsync(MakePhoto("g2.png"));
+        var g3 = await profiles.UploadPhotoAsync(MakePhoto("g3.png"));
+        var g4 = await profiles.UploadPhotoAsync(MakePhoto("g4.png"));
+        var g5 = await profiles.UploadPhotoAsync(MakePhoto("g5.png"));
+        (await profiles.GetMyProfileAsync()).Data!.Photos.Should().HaveCount(5);
+
+        (await subs.SubscribeAsync(new SubscribeRequest("PLUS"))).Success.Should().BeTrue();
+        var goldToPlusLock = await profiles.SetMainPhotoAsync(g2.Data!.EncryptedPhotoId);
+        goldToPlusLock.Success.Should().BeFalse();
+        goldToPlusLock.ErrorCode.Should().Be("PlanDowngradedPhotoLock");
+
+        (await profiles.DeletePhotoAsync(g4.Data!.EncryptedPhotoId)).Success.Should().BeTrue();
+        (await profiles.DeletePhotoAsync(g5.Data!.EncryptedPhotoId)).Success.Should().BeTrue();
+
+        // Now 3/3 -> SetMain unlocks!
+        var unlockedMain = await profiles.SetMainPhotoAsync(g3.Data!.EncryptedPhotoId);
+        unlockedMain.Success.Should().BeTrue();
     }
 
     [Fact]
@@ -419,5 +557,40 @@ public sealed class ModulesIntegrationTests
         var tampered = await chain.VerifyChainAsync();
         tampered.IsValid.Should().BeFalse();
         tampered.BrokenAtBlockId.Should().Be(second.Id);
+    }
+
+    [Fact]
+    public async Task Admin_CreateAndSyncPortalApi_ShouldPersistControllerAndGrantRoles()
+    {
+        await using var fx = new TestFixture();
+        fx.SignInAs("admin");
+        var adminSvc = fx.Provider.GetRequiredService<AdminAccessService>();
+
+        var syncRes = await adminSvc.SyncDiscoveredApisAsync();
+        syncRes.Success.Should().BeTrue();
+        syncRes.Data!.TotalRules.Should().BeGreaterThanOrEqualTo(15);
+
+        var created = await adminSvc.CreatePortalApiAsync(new CreatePortalApiRuleRequest(
+            PermissionCode: "events.view",
+            ModuleCode: "events",
+            ControllerName: "EventsController",
+            RoutesSummary: "GET /api/events · GET /api/events/{token}",
+            Description: "Browse community dating events",
+            WebsiteAllowed: true,
+            AppAllowed: true,
+            AdminAllowed: false,
+            GrantRoles: ["Member", "Admin"]));
+
+        created.Success.Should().BeTrue();
+        created.Data!.ControllerName.Should().Be("EventsController");
+        created.Data.RoutesSummary.Should().Contain("GET /api/events");
+        created.Data.WebsiteAllowed.Should().BeTrue();
+
+        var accessControl = fx.Provider.GetRequiredService<IApiAccessControlService>();
+        (await accessControl.IsPortalAllowedAsync("events.view", PortalType.Website)).Should().BeTrue();
+        (await accessControl.IsPortalAllowedAsync("events.view", PortalType.Admin)).Should().BeFalse();
+
+        var alex = fx.Db.Users.First(u => u.UserName == "alex");
+        (await accessControl.IsUserAllowedAsync(alex.Id, "events.view")).Should().BeTrue();
     }
 }

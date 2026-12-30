@@ -24,6 +24,19 @@ public sealed class AdminAccessController(AdminAccessService service) : Envelope
         Envelope(await service.GetAllPortalRulesAsync());
 
     [Authorize(Policy = ApiPolicies.AdminOnly)]
+    [HttpPost("apis")]
+    [RequireApiPermission("admin.permissions")]
+    public async Task<ActionResult<ApiResponseEnvelope<PortalPermissionRuleDto>>> CreateApi(
+        [FromBody] CreatePortalApiRuleRequest request) =>
+        Envelope(await service.CreatePortalApiAsync(request));
+
+    [Authorize(Policy = ApiPolicies.AdminOnly)]
+    [HttpPost("apis/sync")]
+    [RequireApiPermission("admin.permissions")]
+    public async Task<ActionResult<ApiResponseEnvelope<SyncPortalApisResultDto>>> SyncApis() =>
+        Envelope(await service.SyncDiscoveredApisAsync());
+
+    [Authorize(Policy = ApiPolicies.AdminOnly)]
     [HttpPost("portal-permission")]
     [RequireApiPermission("admin.permissions")]
     public async Task<ActionResult<ApiResponseEnvelope<PortalPermissionRuleDto>>> UpdatePortalPermission(
@@ -67,24 +80,6 @@ public sealed class AdminAccessController(AdminAccessService service) : Envelope
     public async Task<ActionResult<ApiResponseEnvelope<bool>>> UpdateUserPermission(
         [FromBody] UpdateUserPermissionRequest request) =>
         Envelope(await service.UpdateUserPermissionAsync(request));
-
-    [Authorize(Policy = ApiPolicies.ModeratorOrAdmin)]
-    [HttpGet("photos/pending")]
-    [RequireApiPermission("photos.moderate")]
-    public async Task<ActionResult<ApiResponseEnvelope<IReadOnlyList<PhotoModerationItemDto>>>> GetPendingPhotos() =>
-        Envelope(await service.GetPendingPhotosAsync());
-
-    [Authorize(Policy = ApiPolicies.ModeratorOrAdmin)]
-    [HttpPost("photos/{photoToken}/approve")]
-    [RequireApiPermission("photos.moderate")]
-    public async Task<ActionResult<ApiResponseEnvelope<bool>>> ApprovePhoto(string photoToken) =>
-        Envelope(await service.ApprovePhotoAsync(photoToken));
-
-    [Authorize(Policy = ApiPolicies.ModeratorOrAdmin)]
-    [HttpPost("photos/{photoToken}/reject")]
-    [RequireApiPermission("photos.moderate")]
-    public async Task<ActionResult<ApiResponseEnvelope<bool>>> RejectPhoto(string photoToken) =>
-        Envelope(await service.RejectPhotoAsync(photoToken));
 
     [Authorize(Policy = ApiPolicies.AdminOnly)]
     [HttpGet("features")]

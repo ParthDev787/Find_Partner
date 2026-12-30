@@ -205,6 +205,8 @@ public sealed class PortalPermissionRule
     public long Id { get; set; }
     public string PermissionCode { get; set; } = string.Empty;
     public string ModuleCode { get; set; } = string.Empty;
+    public string ControllerName { get; set; } = string.Empty;
+    public string RoutesSummary { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public bool WebsiteAllowed { get; set; }
     public bool AppAllowed { get; set; }
