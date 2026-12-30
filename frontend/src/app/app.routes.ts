@@ -87,11 +87,6 @@ export const routes: Routes = [
             loadComponent: () => import('./portals/admin-portal/admin-dashboard.component').then((m) => m.AdminDashboardComponent)
           },
           {
-            path: 'photos',
-            data: { tab: 'photos' },
-            loadComponent: () => import('./portals/admin-portal/admin-dashboard.component').then((m) => m.AdminDashboardComponent)
-          },
-          {
             path: 'safety',
             data: { tab: 'safety' },
             loadComponent: () => import('./portals/admin-portal/admin-dashboard.component').then((m) => m.AdminDashboardComponent)

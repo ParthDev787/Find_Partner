@@ -42,10 +42,15 @@ export const httpAuthInterceptor: HttpInterceptorFn = (req, next) => {
       if (err.status === 401 && !isAuthRoute && !refreshInProgress && authStore.refreshToken()) {
         refreshInProgress = true;
         const bareHttp = new HttpClient(httpBackend);
+        const refreshBaseUrl = portal === 'Admin'
+          ? environment.adminApiBaseUrl
+          : portal === 'App'
+            ? environment.appApiBaseUrl
+            : environment.websiteApiBaseUrl;
         return bareHttp.post<ApiEnvelope<AuthResponseDto>>(
-          `${environment.websiteApiBaseUrl}/${ApiEndpoints.auth.refresh}`,
+          `${refreshBaseUrl}/${ApiEndpoints.auth.refresh}`,
           { refreshToken: authStore.refreshToken() },
-          { headers: { 'X-FinalDating-Portal': 'Website' }, withCredentials: true }
+          { headers: { 'X-FinalDating-Portal': portal }, withCredentials: true }
         ).pipe(
           switchMap((env) => {
             refreshInProgress = false;

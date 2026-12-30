@@ -1,6 +1,6 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { environment } from '../../../environments/environment';
+import { resolveMemberAvatar } from '../../core/utils/avatar-fallback';
 import { ApiEndpoints } from '../../core/api-client/api-endpoints';
 import { PagedResult } from '../../core/api-client/api-result.model';
 import { PortalApiService } from '../../core/api-client/portal-api.service';
@@ -13,8 +13,8 @@ import { ToastService } from '../../core/services/toast.service';
   standalone: true,
   imports: [RouterLink],
   template: `
-    <div class="max-w-6xl mx-auto space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="max-w-6xl mx-auto w-full flex flex-col gap-4 md:h-full md:min-h-0">
+      <div class="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <div class="flex items-center gap-2">
             <h1 class="text-2xl font-extrabold tracking-tight">Live Cams &amp; Video Lounge</h1>
@@ -30,12 +30,12 @@ import { ToastService } from '../../core/services/toast.service';
           <span class="loading loading-spinner loading-lg text-primary"></span>
         </div>
       } @else {
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 content-start md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 pb-1 sleek-scroll">
           @for (m of members(); track m.encryptedUserId) {
             <div class="card p-3 gap-3">
               <div class="relative h-60 rounded-2xl overflow-hidden border-2 border-base-content cursor-pointer"
                    (click)="activity.openProfile(m)">
-                <img [src]="resolveAvatar(m.avatarUrl)" [alt]="m.fullName" class="w-full h-full object-cover" />
+                <img [src]="resolveAvatar(m)" [alt]="m.fullName" class="w-full h-full object-cover" />
                 <div class="absolute top-2.5 left-2.5">
                   @if (m.isOnline) {
                     <span class="badge bg-error text-error-content border-2 border-base-content badge-sm gap-1">
@@ -84,7 +84,7 @@ export class CamsPageComponent implements OnInit {
     this.loading.set(true);
     this.api.get<PagedResult<UserProfileDto>>(ApiEndpoints.profiles.search, {
       minAge: 18,
-      maxAge: 99,
+      maxAge: 60,
       preferredGender: 'Everyone',
       orderBy: 'lastActive',
       page: 1,
@@ -102,8 +102,7 @@ export class CamsPageComponent implements OnInit {
     this.toast.info(`WebRTC video rooms are coming soon — message ${m.fullName} in Encrypted Chat meanwhile!`);
   }
 
-  resolveAvatar(url?: string): string {
-    if (!url) return 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=500';
-    return url.startsWith('/uploads/') ? `${environment.websiteApiBaseUrl}${url}` : url;
+  resolveAvatar(member: UserProfileDto): string {
+    return resolveMemberAvatar(member.avatarUrl, member.fullName, member.encryptedUserId);
   }
 }

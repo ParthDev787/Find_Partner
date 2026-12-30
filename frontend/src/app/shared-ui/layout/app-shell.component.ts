@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, effect, inject, signal } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { Subscription, filter } from 'rxjs';
@@ -6,12 +6,14 @@ import { environment } from '../../../environments/environment';
 import { ApiEndpoints } from '../../core/api-client/api-endpoints';
 import { PortalApiService } from '../../core/api-client/portal-api.service';
 import { AuthStore } from '../../core/auth/auth.store';
+import { UserProfileDto } from '../../core/models/api.models';
 import { AdminRealtimeService } from '../../core/services/admin-realtime.service';
 import { CryptoService } from '../../core/services/crypto.service';
 import { FeatureFlagsService } from '../../core/services/feature-flags.service';
 import { MemberActivityService } from '../../core/services/member-activity.service';
 import { RealtimeService } from '../../core/services/realtime.service';
 import { ThemeService } from '../../core/services/theme.service';
+import { resolveMemberAvatar } from '../../core/utils/avatar-fallback';
 import { MemberPreviewModalComponent } from '../components/member-preview-modal.component';
 import { ReportModalComponent } from '../components/report-modal.component';
 
@@ -45,10 +47,10 @@ interface NavLinkItem {
   standalone: true,
   imports: [NgTemplateOutlet, RouterOutlet, RouterLink, RouterLinkActive, ReportModalComponent, MemberPreviewModalComponent],
   template: `
-    <div class="min-h-screen md:h-screen md:overflow-hidden flex flex-col bg-transparent">
+    <div class="min-h-screen md:h-screen md:overflow-hidden overflow-x-clip flex flex-col bg-transparent">
       <!-- Frosted Glass Top Navbar (Mobile / Tablet / Laptop responsive) -->
       <header class="w-full shrink-0 sticky top-0 z-40 glass-nav">
-        <div class="flex items-center px-3 sm:px-5 lg:px-8 max-w-7xl mx-auto h-14 sm:h-16 gap-2 sm:gap-4">
+        <div class="flex items-center px-2.5 sm:px-5 lg:px-8 max-w-7xl mx-auto h-14 sm:h-16 gap-2 sm:gap-4">
           <!-- Mobile Sidebar Drawer Button -->
           <button type="button"
                   aria-label="Open menu"
@@ -170,12 +172,21 @@ interface NavLinkItem {
             <!-- User Profile Dropdown -->
             <div class="dropdown dropdown-end">
               <div tabindex="0" role="button" class="flex items-center gap-2 cursor-pointer group">
-                <div class="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-secondary border-2 border-base-content shadow-[2px_2px_0_var(--color-base-content)] flex items-center justify-center font-extrabold text-xs sm:text-sm text-secondary-content uppercase group-hover:-translate-y-0.5 transition-transform">
-                  {{ (auth.fullName() || auth.username() || 'U').slice(0, 1) }}
+                <div class="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-secondary border-2 border-base-content shadow-[2px_2px_0_var(--color-base-content)] overflow-hidden flex items-center justify-center font-extrabold text-xs sm:text-sm text-secondary-content uppercase group-hover:-translate-y-0.5 transition-transform shrink-0">
+                  @if (auth.avatarUrl() && !avatarBroken()) {
+                    <img [src]="resolveAvatar(auth.avatarUrl())"
+                         [alt]="auth.fullName() || auth.username()"
+                         (error)="avatarBroken.set(true)"
+                         class="w-full h-full object-cover" />
+                  } @else {
+                    {{ (auth.fullName() || auth.username() || 'U').slice(0, 1) }}
+                  }
                 </div>
                 <div class="hidden md:flex flex-col leading-tight text-left max-w-[140px]">
                   <span class="font-bold text-sm text-base-content truncate">{{ auth.fullName() || auth.username() }}</span>
-                  <span class="text-[11px] opacity-70 uppercase font-semibold">{{ auth.roles()[0] || 'Member' }}</span>
+                  <span class="text-[11px] opacity-70 font-semibold truncate">
+                    {{ auth.isModerator() ? (auth.roles()[0] || 'Admin').toUpperCase() : '@' + auth.username() }}
+                  </span>
                 </div>
               </div>
               <ul tabindex="0" class="dropdown-content menu rounded-2xl z-50 w-52 p-2 mt-3">
@@ -184,7 +195,7 @@ interface NavLinkItem {
                 }
                 <li><a routerLink="/profiles/me" class="rounded-xl">My Profile &amp; Photos</a></li>
                 @if (!auth.isModerator()) {
-                  <li><a routerLink="/subscriptions" class="rounded-xl">Plans &amp; Quotas</a></li>
+                  <li><a routerLink="/subscriptions" class="rounded-xl">Plans &amp; Upgrades</a></li>
                 }
                 <li><a routerLink="/safety" class="rounded-xl">Safety Center</a></li>
                 <li class="border-t border-base-content/15 mt-1 pt-1">
@@ -276,15 +287,6 @@ interface NavLinkItem {
               </button>
               @if (moderationOpen()) {
                 <div class="pl-4 pr-1 pb-1.5 flex flex-col gap-0.5">
-                  <a routerLink="/admin/photos"
-                     (click)="drawerOpen.set(false)"
-                     routerLinkActive="bg-base-100/90 border-2 border-base-content shadow-[2px_2px_0_var(--color-base-content)] font-bold"
-                     class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold border-2 border-transparent hover:bg-base-100/60 transition-all">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.9" stroke="currentColor" class="size-4 shrink-0 text-rose-500">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
-                    </svg>
-                    <span class="truncate">Photos</span>
-                  </a>
                   <a routerLink="/admin/safety"
                      (click)="drawerOpen.set(false)"
                      routerLinkActive="bg-base-100/90 border-2 border-base-content shadow-[2px_2px_0_var(--color-base-content)] font-bold"
@@ -491,7 +493,7 @@ interface NavLinkItem {
               <button type="button"
                       (click)="drawerOpen.set(false); activity.openProfile(vip)"
                       class="flex items-center gap-2.5 p-1.5 rounded-xl hover:bg-base-100/70 transition-all text-left group">
-                <img [src]="resolveAvatar(vip.avatarUrl)"
+                <img [src]="resolveAvatar(vip.avatarUrl, vip.fullName, vip.encryptedUserId)"
                      [alt]="vip.fullName"
                      class="w-10 h-10 rounded-xl object-cover border-2 border-rose-400 shadow-sm shrink-0 group-hover:scale-105 transition-transform" />
                 <div class="min-w-0 flex-1">
@@ -521,8 +523,15 @@ interface NavLinkItem {
           <aside class="relative w-72 max-w-[85vw] h-full glass-panel rounded-r-3xl border-l-0 p-4 flex flex-col gap-2 overflow-y-auto sleek-scroll z-10">
             <div class="flex items-center justify-between pb-3 mb-1 border-b-2 border-base-content/10">
               <div class="flex items-center gap-2 min-w-0">
-                <div class="w-9 h-9 rounded-xl bg-secondary border-2 border-base-content flex items-center justify-center font-extrabold text-sm text-secondary-content uppercase shrink-0">
-                  {{ (auth.fullName() || auth.username() || 'U').slice(0, 1) }}
+                <div class="w-9 h-9 rounded-xl bg-secondary border-2 border-base-content overflow-hidden flex items-center justify-center font-extrabold text-sm text-secondary-content uppercase shrink-0">
+                  @if (auth.avatarUrl() && !avatarBroken()) {
+                    <img [src]="resolveAvatar(auth.avatarUrl())"
+                         [alt]="auth.fullName() || auth.username()"
+                         (error)="avatarBroken.set(true)"
+                         class="w-full h-full object-cover" />
+                  } @else {
+                    {{ (auth.fullName() || auth.username() || 'U').slice(0, 1) }}
+                  }
                 </div>
                 <div class="min-w-0">
                   <p class="font-extrabold text-sm truncate">{{ auth.fullName() || auth.username() }}</p>
@@ -550,7 +559,7 @@ interface NavLinkItem {
         </aside>
 
         <!-- Main Page Content -->
-        <main class="flex-1 p-3 sm:p-4 md:py-4 md:pr-4 md:pl-0 pb-24 md:pb-4 overflow-x-hidden md:overflow-y-auto min-w-0 min-h-0 sleek-scroll">
+        <main class="app-main-viewport flex-1 p-3 sm:p-4 md:py-4 md:pr-4 md:pl-0 pb-24 md:pb-4 overflow-x-hidden md:overflow-hidden md:flex md:flex-col min-w-0 min-h-0">
           <router-outlet />
         </main>
       </div>
@@ -642,9 +651,7 @@ interface NavLinkItem {
         }
       </nav>
 
-      @if (!auth.isModerator()) {
-        <app-member-preview-modal />
-      }
+      <app-member-preview-modal />
       <app-report-modal />
     </div>
   `
@@ -663,7 +670,15 @@ export class AppShellComponent implements OnInit, OnDestroy {
   readonly drawerOpen = signal(false);
   readonly permissionsOpen = signal(false);
   readonly moderationOpen = signal(false);
+  readonly avatarBroken = signal(false);
   private subs: Subscription[] = [];
+
+  constructor() {
+    effect(() => {
+      this.auth.avatarUrl();
+      this.avatarBroken.set(false);
+    });
+  }
 
   readonly navItems: NavLinkItem[] = [
     { label: 'Home', shortLabel: 'Home', route: '/discover', iconKey: 'home' },
@@ -705,6 +720,16 @@ export class AppShellComponent implements OnInit, OnDestroy {
     if (this.auth.isAuthenticated()) {
       this.theme.applyUserTheme(this.auth.username());
       this.featureFlags.refresh();
+      this.api.get<UserProfileDto>(ApiEndpoints.profiles.me).subscribe((r) => {
+        const session = this.auth.session();
+        if (r.success && r.data && session) {
+          this.auth.setSession({
+            ...session,
+            fullName: r.data.fullName,
+            avatarUrl: r.data.avatarUrl || ''
+          });
+        }
+      });
       if (this.auth.isModerator()) {
         this.adminRealtime.connect();
       } else {
@@ -723,7 +748,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
     if (url.startsWith('/admin/apis') || url.startsWith('/admin/roles')) {
       this.permissionsOpen.set(true);
     }
-    if (url.startsWith('/admin/photos') || url.startsWith('/admin/safety') || url.startsWith('/admin/feedback')) {
+    if (url.startsWith('/admin/safety') || url.startsWith('/admin/feedback')) {
       this.moderationOpen.set(true);
     }
   }
@@ -736,9 +761,8 @@ export class AppShellComponent implements OnInit, OnDestroy {
     return this.auth.isModerator() ? this.adminMobileItems : this.navItems.slice(0, 5);
   }
 
-  resolveAvatar(url?: string): string {
-    if (!url) return 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200';
-    return url.startsWith('/uploads/') ? `${environment.websiteApiBaseUrl}${url}` : url;
+  resolveAvatar(url?: string, name?: string, seed?: string): string {
+    return resolveMemberAvatar(url, name || this.auth.fullName(), seed || this.auth.username());
   }
 
   logout(): void {

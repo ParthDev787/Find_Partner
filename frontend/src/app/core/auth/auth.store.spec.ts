@@ -5,6 +5,7 @@ describe('AuthStore', () => {
 
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     store = new AuthStore();
   });
 
@@ -47,5 +48,33 @@ describe('AuthStore', () => {
 
     expect(store.isAdmin()).toBe(true);
     expect(store.hasPermission('anything.at.all')).toBe(true);
+  });
+
+  it('isolates session and main avatar per tab instead of sharing across localStorage', () => {
+    store.setSession({
+      token: 'jwt-admin',
+      refreshToken: 'ref-admin',
+      encryptedUserId: 'enc-admin',
+      username: 'admin',
+      fullName: 'Platform Admin',
+      email: '',
+      avatarUrl: '/uploads/admin-main.jpg',
+      roles: ['Admin'],
+      permissions: [],
+      expiresAtUtc: new Date().toISOString()
+    });
+
+    // Simulate another browser tab signing in as a Member and writing to localStorage (or another tab's sessionStorage)
+    localStorage.setItem('sparkmatch_session_v1', JSON.stringify({
+      token: 'jwt-user',
+      username: 'alex',
+      avatarUrl: '/uploads/alex-main.jpg'
+    }));
+
+    const reloadedSameTabStore = new AuthStore();
+    expect(reloadedSameTabStore.username()).toBe('admin');
+    expect(reloadedSameTabStore.avatarUrl()).toBe('/uploads/admin-main.jpg');
+    expect(reloadedSameTabStore.isAdmin()).toBe(true);
+    expect(localStorage.getItem('sparkmatch_session_v1')).toBeNull();
   });
 });

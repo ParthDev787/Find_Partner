@@ -1,5 +1,6 @@
 import { Component, input, output, signal } from '@angular/core';
 import { DiscoveryCardDto } from '../../core/models/api.models';
+import { resolveMemberAvatar } from '../../core/utils/avatar-fallback';
 
 @Component({
   selector: 'app-profile-card',
@@ -50,10 +51,16 @@ import { DiscoveryCardDto } from '../../core/models/api.models';
       <div class="px-1.5 sm:px-2 pb-1 space-y-1.5 sm:space-y-2 text-base-content">
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0 flex-1">
-            <h2 class="text-lg sm:text-xl font-extrabold tracking-tight leading-tight truncate">{{ card().fullName }}, {{ card().age }}</h2>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <h2 class="text-lg sm:text-xl font-extrabold tracking-tight leading-tight truncate">{{ card().fullName }}, {{ card().age }}</h2>
+              <span class="badge badge-outline badge-xs font-bold">{{ card().gender }}</span>
+            </div>
             <p class="text-xs font-semibold opacity-80 mt-0.5 truncate">
-              📍 {{ card().city }} · {{ card().occupation || card().gender }}
+              📍 {{ card().city }}{{ card().country ? ', ' + card().country : '' }}{{ card().occupation ? ' · ' + card().occupation : '' }}
             </p>
+            @if (card().lookingFor) {
+              <p class="text-[11px] opacity-65 truncate">Looking for: {{ card().lookingFor }}</p>
+            }
           </div>
           <span class="badge bg-base-100/80 border border-base-content text-[11px] font-bold shrink-0">
             {{ card().distanceKm }} km
@@ -89,9 +96,10 @@ export class ProfileCardComponent {
   private readonly photoIndex = signal(0);
 
   activePhoto(): string {
-    const photos = this.card().photos;
-    if (photos.length === 0) return this.card().avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=600';
-    return photos[this.photoIndex() % photos.length];
+    const c = this.card();
+    const photos = c.photos;
+    if (photos.length === 0) return resolveMemberAvatar(c.avatarUrl, c.fullName, c.encryptedUserId);
+    return resolveMemberAvatar(photos[this.photoIndex() % photos.length], c.fullName, c.encryptedUserId);
   }
 
   prevPhoto(): void {

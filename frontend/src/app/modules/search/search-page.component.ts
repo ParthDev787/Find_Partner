@@ -1,6 +1,6 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { environment } from '../../../environments/environment';
+import { resolveMemberAvatar } from '../../core/utils/avatar-fallback';
 import { ApiEndpoints } from '../../core/api-client/api-endpoints';
 import { PagedResult } from '../../core/api-client/api-result.model';
 import { PortalApiService } from '../../core/api-client/portal-api.service';
@@ -12,8 +12,8 @@ import { MemberActivityService } from '../../core/services/member-activity.servi
   standalone: true,
   imports: [FormsModule],
   template: `
-    <div class="max-w-6xl mx-auto space-y-5">
-      <div class="flex flex-wrap items-end justify-between gap-3">
+    <div class="max-w-6xl mx-auto w-full flex flex-col gap-4 md:h-full md:min-h-0">
+      <div class="flex flex-wrap items-end justify-between gap-3 shrink-0">
         <div>
           <h1 class="text-2xl font-extrabold tracking-tight">Search Members</h1>
           <p class="text-sm opacity-70">Find people by name, city, age, gender, or shared interests</p>
@@ -24,7 +24,7 @@ import { MemberActivityService } from '../../core/services/member-activity.servi
       </div>
 
       <!-- Filter Bar -->
-      <div class="card p-4">
+      <div class="card p-4 shrink-0">
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
           <div class="lg:col-span-2">
             <label class="label py-0.5"><span class="label-text text-xs font-bold">Keyword</span></label>
@@ -64,12 +64,12 @@ import { MemberActivityService } from '../../core/services/member-activity.servi
           <span class="loading loading-spinner loading-lg text-primary"></span>
         </div>
       } @else {
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 content-start md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 pb-1 sleek-scroll">
           @for (m of filteredMembers(); track m.encryptedUserId) {
             <div class="card p-3 gap-3 hover:-translate-y-1 transition-transform">
               <div class="relative h-56 rounded-2xl overflow-hidden border-2 border-base-content cursor-pointer"
                    (click)="activity.openProfile(m)">
-                <img [src]="resolveAvatar(m.avatarUrl)" [alt]="m.fullName" class="w-full h-full object-cover" />
+                <img [src]="resolveAvatar(m)" [alt]="m.fullName" class="w-full h-full object-cover" />
                 <div class="absolute top-2.5 left-2.5 flex gap-1.5">
                   @if (m.isOnline) {
                     <span class="badge bg-success text-success-content border border-base-content badge-xs">● Live</span>
@@ -143,7 +143,6 @@ export class SearchPageComponent implements OnInit {
     if (!q) return this.members();
     return this.members().filter((m) =>
       m.fullName.toLowerCase().includes(q) ||
-      m.username.toLowerCase().includes(q) ||
       m.city.toLowerCase().includes(q) ||
       m.bio.toLowerCase().includes(q) ||
       m.interests.some((i) => i.toLowerCase().includes(q))
@@ -180,8 +179,7 @@ export class SearchPageComponent implements OnInit {
     this.search();
   }
 
-  resolveAvatar(url?: string): string {
-    if (!url) return 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=500';
-    return url.startsWith('/uploads/') ? `${environment.websiteApiBaseUrl}${url}` : url;
+  resolveAvatar(member: UserProfileDto): string {
+    return resolveMemberAvatar(member.avatarUrl, member.fullName, member.encryptedUserId);
   }
 }

@@ -48,7 +48,7 @@ export class MemberActivityService {
   refreshVipMembers(): void {
     this.api.get<PagedResult<UserProfileDto>>(ApiEndpoints.profiles.search, {
       minAge: 18,
-      maxAge: 99,
+      maxAge: 60,
       preferredGender: 'Everyone',
       orderBy: 'lastActive',
       page: 1,

@@ -1,6 +1,7 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { environment } from '../../../environments/environment';
+import { resolveMemberAvatar } from '../../core/utils/avatar-fallback';
+import { UserProfileDto } from '../../core/models/api.models';
 import { MemberActivityService } from '../../core/services/member-activity.service';
 
 @Component({
@@ -8,8 +9,8 @@ import { MemberActivityService } from '../../core/services/member-activity.servi
   standalone: true,
   imports: [RouterLink],
   template: `
-    <div class="max-w-5xl mx-auto space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="max-w-5xl mx-auto w-full flex flex-col gap-4 md:h-full md:min-h-0">
+      <div class="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 class="text-2xl font-extrabold tracking-tight">Profile Visits</h1>
           <p class="text-sm opacity-70">Members you recently opened and explored</p>
@@ -21,11 +22,11 @@ import { MemberActivityService } from '../../core/services/member-activity.servi
         }
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 content-start md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 pb-1 sleek-scroll">
         @for (entry of activity.visits(); track entry.profile.encryptedUserId) {
           <div class="card p-4 gap-3 hover:-translate-y-0.5 transition-transform">
             <div class="flex items-center gap-3">
-              <img [src]="resolveAvatar(entry.profile.avatarUrl)"
+              <img [src]="resolveAvatar(entry.profile)"
                    [alt]="entry.profile.fullName"
                    (click)="activity.openProfile(entry.profile)"
                    class="w-14 h-14 rounded-2xl object-cover border-2 border-base-content cursor-pointer shrink-0" />
@@ -71,9 +72,8 @@ export class VisitsPageComponent implements OnInit {
     this.activity.ensureLoaded();
   }
 
-  resolveAvatar(url?: string): string {
-    if (!url) return 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=300';
-    return url.startsWith('/uploads/') ? `${environment.websiteApiBaseUrl}${url}` : url;
+  resolveAvatar(member: UserProfileDto): string {
+    return resolveMemberAvatar(member.avatarUrl, member.fullName, member.encryptedUserId);
   }
 
   formatTime(iso: string): string {

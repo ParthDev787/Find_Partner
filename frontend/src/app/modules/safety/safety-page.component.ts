@@ -10,16 +10,16 @@ import { ToastService } from '../../core/services/toast.service';
   standalone: true,
   imports: [FormsModule],
   template: `
-    <div class="max-w-5xl mx-auto space-y-6">
-      <h1 class="text-2xl font-bold">Safety Center</h1>
+    <div class="max-w-5xl mx-auto w-full flex flex-col gap-4 md:h-full md:min-h-0">
+      <h1 class="text-2xl font-bold shrink-0">Safety Center</h1>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6 md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 pb-1 content-start sleek-scroll">
         <div class="card bg-base-100 border border-base-300 shadow p-5 space-y-3">
           <h2 class="font-bold text-lg">Report a Matched Member</h2>
           <select class="select select-bordered select-sm w-full" [(ngModel)]="form.reportedUserToken">
             <option value="">Select matched member...</option>
             @for (m of reportable(); track m.encryptedUserId) {
-              <option [value]="m.encryptedUserId">{{ m.fullName }} (&#64;{{ m.username }})</option>
+              <option [value]="m.encryptedUserId">{{ m.fullName }}</option>
             }
           </select>
           <select class="select select-bordered select-sm w-full" [(ngModel)]="form.category">
@@ -48,9 +48,9 @@ import { ToastService } from '../../core/services/toast.service';
         <div class="card bg-base-100 border border-base-300 shadow p-5 space-y-3">
           <h2 class="font-bold text-lg">Blocked Users ({{ blocks().length }})</h2>
           @for (b of blocks(); track b.encryptedUserId) {
-            <div class="flex items-center justify-between p-2 rounded border border-base-200">
-              <span class="text-sm font-medium">{{ b.fullName }} (&#64;{{ b.username }})</span>
-              <button type="button" class="btn btn-xs btn-outline" (click)="unblock(b.encryptedUserId)">Unblock</button>
+            <div class="flex items-center justify-between gap-2 p-2 rounded border border-base-200 min-w-0">
+              <span class="text-sm font-medium truncate">{{ b.fullName }}</span>
+              <button type="button" class="btn btn-xs btn-outline shrink-0" (click)="unblock(b.encryptedUserId)">Unblock</button>
             </div>
           } @empty {
             <p class="text-sm opacity-70">No blocked users.</p>

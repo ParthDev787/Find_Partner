@@ -6,16 +6,17 @@ import { DiscoveryCardDto, MatchItemDto, MatchNotificationDto, MatchRequestItemD
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { ToastService } from '../../core/services/toast.service';
 import { ProfileCardComponent } from '../../shared-ui/components/profile-card.component';
+import { resolveMemberAvatar } from '../../core/utils/avatar-fallback';
 
 @Component({
   selector: 'app-matches-page',
   standalone: true,
   imports: [RouterLink, ProfileCardComponent],
   template: `
-    <div class="max-w-5xl mx-auto space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h1 class="text-2xl font-bold">Matches, Requests &amp; Likes</h1>
-        <div role="tablist" class="tabs tabs-boxed">
+    <div class="max-w-5xl mx-auto w-full flex flex-col gap-4 md:h-full md:min-h-0">
+      <div class="flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">Matches, Requests &amp; Likes</h1>
+        <div role="tablist" class="tabs tabs-boxed w-full sm:w-auto">
           <button type="button" role="tab" class="tab" [class.tab-active]="tab() === 'matches'" (click)="switchTab('matches')">
             Matches ({{ matches().length }})
           </button>
@@ -26,25 +27,25 @@ import { ProfileCardComponent } from '../../shared-ui/components/profile-card.co
             Likes
           </button>
           <button type="button" role="tab" class="tab" [class.tab-active]="tab() === 'alerts'" (click)="switchTab('alerts')">
-            Notifications ({{ unreadNotifs() }})
+            Alerts ({{ unreadNotifs() }})
           </button>
         </div>
       </div>
 
       @if (tab() === 'matches') {
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 content-start md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 pb-1 sleek-scroll">
           @for (m of matches(); track m.encryptedMatchId) {
             <div class="card bg-base-100 border border-base-300 shadow">
               <div class="card-body p-4 gap-3">
                 <div class="flex items-center gap-3">
                   <div class="avatar" [class.online]="m.isOnline">
                     <div class="w-14 rounded-full">
-                      <img [src]="m.partnerAvatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=300'" [alt]="m.partnerName" />
+                      <img [src]="resolveAvatar(m.partnerAvatarUrl, m.partnerName, m.encryptedMatchId)" [alt]="m.partnerName" />
                     </div>
                   </div>
                   <div>
                     <h3 class="font-bold">{{ m.partnerName }}, {{ m.partnerAge }}</h3>
-                    <p class="text-xs opacity-70">&#64;{{ m.partnerUsername }} · {{ m.partnerCity }}</p>
+                    <p class="text-xs opacity-70">📍 {{ m.partnerCity }}</p>
                     @if (m.isSuperLike) {
                       <span class="badge badge-secondary badge-xs mt-1">★ Super Like</span>
                     }
@@ -63,18 +64,18 @@ import { ProfileCardComponent } from '../../shared-ui/components/profile-card.co
       }
 
       @if (tab() === 'requests') {
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 content-start md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 pb-1 sleek-scroll">
           @for (r of requests(); track r.encryptedRequestId) {
-            <div class="card bg-base-100 border border-base-300 shadow p-4 flex-row items-center justify-between gap-3">
-              <div class="flex items-center gap-3">
-                <div class="avatar"><div class="w-12 rounded-full"><img [src]="r.senderAvatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200'" /></div></div>
-                <div>
-                  <div class="font-bold">{{ r.senderName }}, {{ r.senderAge }}</div>
-                  <div class="text-xs opacity-70">&#64;{{ r.senderUsername }} · {{ r.senderCity }}</div>
-                  @if (r.isSuperLike) { <span class="badge badge-secondary badge-xs">★ Super Like</span> }
+            <div class="card bg-base-100 border border-base-300 shadow p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="avatar shrink-0"><div class="w-12 rounded-full"><img [src]="resolveAvatar(r.senderAvatarUrl, r.senderName, r.encryptedRequestId)" /></div></div>
+                <div class="min-w-0">
+                  <div class="font-bold truncate">{{ r.senderName }}, {{ r.senderAge }}</div>
+                  <div class="text-xs opacity-70 truncate">📍 {{ r.senderCity }}</div>
+                  @if (r.isSuperLike) { <span class="badge badge-secondary badge-xs mt-0.5">★ Super Like</span> }
                 </div>
               </div>
-              <div class="flex gap-2">
+              <div class="flex gap-2 shrink-0 self-end sm:self-center">
                 <button type="button" class="btn btn-outline btn-error btn-xs" (click)="respond(r, false)">Reject</button>
                 <button type="button" class="btn btn-success btn-xs" (click)="respond(r, true)">Accept</button>
               </div>
@@ -86,16 +87,16 @@ import { ProfileCardComponent } from '../../shared-ui/components/profile-card.co
       }
 
       @if (tab() === 'likes') {
-        <div class="space-y-4">
-          <div class="flex gap-2">
+        <div class="flex flex-col gap-4 md:flex-1 md:min-h-0">
+          <div class="flex flex-wrap gap-2 shrink-0">
             <button type="button" class="btn btn-sm" [class.btn-primary]="likePredicate() === 'i-like'" (click)="loadLikes('i-like')">Members I Like</button>
             <button type="button" class="btn btn-sm" [class.btn-primary]="likePredicate() === 'liked-me'" (click)="loadLikes('liked-me')">Who Liked Me (Gold)</button>
             <button type="button" class="btn btn-sm" [class.btn-primary]="likePredicate() === 'mutual'" (click)="loadLikes('mutual')">Mutual</button>
           </div>
           @if (likesMessage()) {
-            <div class="alert alert-warning text-sm">{{ likesMessage() }}</div>
+            <div class="alert alert-warning text-sm shrink-0">{{ likesMessage() }}</div>
           }
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 content-start md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 pb-1 sleek-scroll">
             @for (c of likesList(); track c.encryptedUserId) {
               <app-profile-card [card]="c" [showActions]="false" />
             }
@@ -104,11 +105,12 @@ import { ProfileCardComponent } from '../../shared-ui/components/profile-card.co
       }
 
       @if (tab() === 'alerts') {
-        <div class="space-y-3">
-          <div class="flex justify-end gap-2">
+        <div class="flex flex-col gap-3 md:flex-1 md:min-h-0">
+          <div class="flex justify-end gap-2 shrink-0">
             <button type="button" class="btn btn-xs btn-outline" (click)="markAllRead()">Mark All Read</button>
             <button type="button" class="btn btn-xs btn-ghost text-error" (click)="clearNotifs()">Clear All</button>
           </div>
+          <div class="space-y-2.5 md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 pb-1 sleek-scroll">
           @for (n of notifications(); track n.encryptedNotificationId) {
             <div class="alert shadow-sm" [class.alert-info]="!n.isRead">
               <div class="flex-1">
@@ -122,12 +124,15 @@ import { ProfileCardComponent } from '../../shared-ui/components/profile-card.co
           } @empty {
             <p class="opacity-70">No notifications.</p>
           }
+          </div>
         </div>
       }
     </div>
   `
 })
 export class MatchesPageComponent implements OnInit {
+  readonly resolveAvatar = resolveMemberAvatar;
+
   private readonly api = inject(PortalApiService);
   private readonly toast = inject(ToastService);
   private readonly confirm = inject(ConfirmDialogService);
