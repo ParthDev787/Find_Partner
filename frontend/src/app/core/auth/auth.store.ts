@@ -1,7 +1,8 @@
 import { Injectable, computed, signal } from '@angular/core';
 import { AuthResponseDto } from '../models/api.models';
 
-const SESSION_KEY = 'sparkmatch_session_v1';
+const SESSION_KEY = 'sparkmatch_session_v2';
+const LEGACY_SHARED_KEY = 'sparkmatch_session_v1';
 
 @Injectable({ providedIn: 'root' })
 export class AuthStore {
@@ -43,20 +44,25 @@ export class AuthStore {
     };
     this.state.set(merged);
     try {
-      localStorage.setItem(SESSION_KEY, JSON.stringify(merged));
+      // Store session per browser tab (sessionStorage) so opening Admin and User accounts
+      // simultaneously on one device never overwrites or mixes sessions/avatars across tabs.
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(merged));
+      localStorage.removeItem(LEGACY_SHARED_KEY);
     } catch {}
   }
 
   clear(): void {
     this.state.set(null);
     try {
-      localStorage.removeItem(SESSION_KEY);
+      sessionStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(LEGACY_SHARED_KEY);
     } catch {}
   }
 
   private loadStored(): AuthResponseDto | null {
     try {
-      const raw = localStorage.getItem(SESSION_KEY);
+      localStorage.removeItem(LEGACY_SHARED_KEY);
+      const raw = sessionStorage.getItem(SESSION_KEY);
       return raw ? (JSON.parse(raw) as AuthResponseDto) : null;
     } catch {
       return null;

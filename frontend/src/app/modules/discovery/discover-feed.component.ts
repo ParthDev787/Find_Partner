@@ -12,8 +12,8 @@ import { SwipeActionType, SwipeDeckComponent } from './components/swipe-deck.com
   standalone: true,
   imports: [FormsModule, SwipeDeckComponent],
   template: `
-    <div class="max-w-4xl mx-auto space-y-3 sm:space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="max-w-4xl mx-auto w-full flex flex-col gap-3 md:h-full md:min-h-0">
+      <div class="flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div>
           <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">Discover People</h1>
           <p class="text-xs sm:text-sm opacity-70">Swipe through compatible profiles near you</p>
@@ -24,7 +24,7 @@ import { SwipeActionType, SwipeDeckComponent } from './components/swipe-deck.com
       </div>
 
       @if (showFilters()) {
-        <div class="card bg-base-100 border border-base-300 shadow p-3 sm:p-4">
+        <div class="card bg-base-100 border border-base-300 shadow p-3 sm:p-4 shrink-0">
           <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3 items-end">
             <div>
               <label class="label"><span class="label-text text-xs font-bold">Min Age</span></label>
@@ -53,11 +53,12 @@ import { SwipeActionType, SwipeDeckComponent } from './components/swipe-deck.com
         </div>
       }
 
+      <div class="overflow-x-hidden md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 pb-2 sleek-scroll">
       @if (loading()) {
         <div class="flex justify-center py-16"><span class="loading loading-spinner loading-lg text-primary"></span></div>
       } @else if (cards().length > 0) {
         <app-swipe-deck [cards]="cards()" (swiped)="onSwipe(cards()[0], $event)" />
-        <p class="text-center text-xs opacity-60">{{ cards().length }} profile(s) remaining in current deck</p>
+        <p class="text-center text-xs opacity-60 mt-2.5">{{ cards().length }} profile(s) remaining in current deck</p>
       } @else {
         <div class="card bg-base-100 border border-base-300 shadow p-10 text-center space-y-3">
           <h3 class="text-lg font-bold">You've seen everyone matching your current filters!</h3>
@@ -68,6 +69,7 @@ import { SwipeActionType, SwipeDeckComponent } from './components/swipe-deck.com
           </div>
         </div>
       }
+      </div>
     </div>
   `
 })
@@ -83,7 +85,7 @@ export class DiscoverFeedComponent implements OnInit {
     minAge: 18,
     maxAge: 60,
     preferredGender: 'Everyone',
-    maxDistanceKm: 500,
+    maxDistanceKm: 20000,
     interestFilter: ''
   };
 
@@ -106,7 +108,7 @@ export class DiscoverFeedComponent implements OnInit {
       minAge: 18,
       maxAge: 60,
       preferredGender: 'Everyone',
-      maxDistanceKm: 500,
+      maxDistanceKm: 20000,
       interestFilter: ''
     };
     this.api.put<DiscoveryPreferencesDto>(ApiEndpoints.discovery.preferences, this.prefs).subscribe(() => {

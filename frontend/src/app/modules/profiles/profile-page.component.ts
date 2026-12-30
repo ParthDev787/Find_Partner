@@ -1,5 +1,6 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { ApiEndpoints } from '../../core/api-client/api-endpoints';
 import { PortalApiService } from '../../core/api-client/portal-api.service';
 import { AuthStore } from '../../core/auth/auth.store';
@@ -10,13 +11,13 @@ import { ToastService } from '../../core/services/toast.service';
 @Component({
   selector: 'app-profile-page',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, RouterLink],
   template: `
-    <div class="max-w-4xl mx-auto space-y-6">
-      <h1 class="text-2xl font-bold">My Profile &amp; Photo Gallery</h1>
+    <div class="max-w-4xl mx-auto w-full flex flex-col gap-4 md:h-full md:min-h-0">
+      <h1 class="text-2xl font-bold shrink-0">My Profile &amp; Photo Gallery</h1>
 
       @if (profile(); as p) {
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 pb-1 content-start sleek-scroll">
           <!-- Profile Form -->
           <div class="md:col-span-2 card bg-base-100 border border-base-300 shadow p-5 space-y-3">
             <h2 class="font-bold text-lg">Details (&#64;{{ p.username }})</h2>
@@ -88,7 +89,7 @@ import { ToastService } from '../../core/services/toast.service';
               </div>
 
               @if (showAddInterest()) {
-                <div class="flex items-center gap-2 mt-2.5 max-w-sm">
+                <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 mt-2.5 max-w-sm">
                   <input class="input input-bordered input-sm flex-1"
                          [(ngModel)]="newInterest"
                          name="newInterest"
@@ -107,15 +108,42 @@ import { ToastService } from '../../core/services/toast.service';
             </div>
           </div>
 
-          <!-- Photo Uploader & Moderation Status -->
+          <!-- Photo Uploader (Plan-based: Basic=1, Plus=3, Gold=5 · instant approval) -->
           <div class="card bg-base-100 border border-base-300 shadow p-5 space-y-3">
-            <div class="flex justify-between items-center">
-              <h2 class="font-bold text-lg">Photos ({{ p.photos.length }}/6)</h2>
-              <label class="btn btn-primary btn-xs cursor-pointer">
-                + Upload
-                <input type="file" accept="image/*" hidden (change)="uploadPhoto($event)" />
-              </label>
+            <div class="flex flex-wrap justify-between items-center gap-2">
+              <div>
+                <h2 class="font-bold text-lg">Photos ({{ p.photos.length }}/{{ maxPhotosAllowed() }})</h2>
+                <p class="text-[11px] opacity-65">
+                  {{ planLabel() }} plan · Max {{ maxPhotosAllowed() }} photo{{ maxPhotosAllowed() > 1 ? 's' : '' }}
+                </p>
+              </div>
+              @if (p.photos.length < maxPhotosAllowed()) {
+                <label class="btn btn-primary btn-xs cursor-pointer">
+                  + Upload
+                  <input type="file" accept="image/*" hidden (change)="uploadPhoto($event)" />
+                </label>
+              } @else if (planLabel() !== 'GOLD') {
+                <a routerLink="/subscriptions" class="btn btn-accent btn-xs rounded-lg">Upgrade ↑</a>
+              } @else {
+                <span class="badge badge-outline badge-xs font-bold">Max 5/5</span>
+              }
             </div>
+
+            <div class="text-[11px] opacity-65 rounded-xl bg-base-200/70 px-3 py-1.5 flex items-center justify-between gap-2">
+              <span>Basic: 1 · Plus: 3 · Gold: 5 photos</span>
+              @if (planLabel() !== 'GOLD') {
+                <a routerLink="/subscriptions" class="link link-primary font-bold">Plans →</a>
+              }
+            </div>
+
+            @if (isOverPhotoLimit()) {
+              <div class="alert alert-warning text-xs p-2.5 rounded-xl border border-base-content/40">
+                <span>
+                  <b>Plan downgraded:</b> You have <b>{{ p.photos.length }}</b> saved photos, but <b>{{ planLabel() }}</b> allows <b>{{ maxPhotosAllowed() }}</b>.
+                  All photos stay visible, but changing <b>Main</b> is locked until you remove extra photos (or remove all and upload a new Main photo) or upgrade.
+                </span>
+              </div>
+            }
 
             <div class="grid grid-cols-2 gap-2.5">
               @for (ph of p.photos; track ph.encryptedPhotoId) {
@@ -124,12 +152,17 @@ import { ToastService } from '../../core/services/toast.service';
                   <div class="p-1.5 flex items-center justify-between gap-1 bg-base-100">
                     @if (ph.isMain) {
                       <span class="badge badge-primary badge-xs">Main</span>
-                    } @else if (!ph.isApproved) {
-                      <span class="badge badge-warning badge-xs">Pending</span>
+                    } @else if (isOverPhotoLimit()) {
+                      <button type="button"
+                              class="btn btn-ghost btn-xs px-1 opacity-55"
+                              title="Locked while over plan photo limit — remove extra photos or upgrade"
+                              (click)="setMain(ph)">
+                        🔒 Main
+                      </button>
                     } @else {
                       <button type="button" class="btn btn-ghost btn-xs px-1" (click)="setMain(ph)">Set Main</button>
                     }
-                    @if (!ph.isMain) {
+                    @if (!ph.isMain || isOverPhotoLimit() || p.photos.length === 1) {
                       <button type="button" class="btn btn-ghost btn-xs text-error px-1" (click)="deletePhoto(ph)">✕</button>
                     }
                   </div>
@@ -158,6 +191,24 @@ export class ProfilePageComponent implements OnInit {
     lookingFor: '', bio: '', city: '', country: 'India', occupation: '',
     interests: [] as string[], email: '', showEmailToOthers: false
   };
+
+  planLabel(): string {
+    return (this.profile()?.planCode || 'FREE').toUpperCase();
+  }
+
+  maxPhotosAllowed(): number {
+    const p = this.profile();
+    if (p?.maxPhotos && p.maxPhotos > 0) return p.maxPhotos;
+    const code = this.planLabel();
+    if (code === 'GOLD') return 5;
+    if (code === 'PLUS') return 3;
+    return 1;
+  }
+
+  isOverPhotoLimit(): boolean {
+    const p = this.profile();
+    return !!p && p.photos.length > this.maxPhotosAllowed();
+  }
 
   allInterests(): string[] {
     const merged = [...this.catalog()];
@@ -201,6 +252,7 @@ export class ProfilePageComponent implements OnInit {
     this.api.get<UserProfileDto>(ApiEndpoints.profiles.me).subscribe((r) => {
       if (r.success && r.data) {
         this.profile.set(r.data);
+        this.syncSessionProfile(r.data);
         this.form = {
           fullName: r.data.fullName,
           age: r.data.age,
@@ -216,6 +268,17 @@ export class ProfilePageComponent implements OnInit {
           showEmailToOthers: !!r.data.showEmailToOthers
         };
       }
+    });
+  }
+
+  private syncSessionProfile(data: UserProfileDto): void {
+    const session = this.auth.session();
+    if (!session) return;
+    this.auth.setSession({
+      ...session,
+      fullName: data.fullName,
+      email: data.email || '',
+      avatarUrl: data.avatarUrl || ''
     });
   }
 
@@ -237,10 +300,7 @@ export class ProfilePageComponent implements OnInit {
     this.api.put<UserProfileDto>(ApiEndpoints.profiles.me, this.form).subscribe((r) => {
       if (r.success && r.data) {
         this.profile.set(r.data);
-        const session = this.auth.session();
-        if (session) {
-          this.auth.setSession({ ...session, fullName: r.data.fullName, email: r.data.email || '' });
-        }
+        this.syncSessionProfile(r.data);
         this.toast.success('Profile updated.');
       } else {
         this.toast.error(r.message || 'Update failed.');
@@ -265,14 +325,28 @@ export class ProfilePageComponent implements OnInit {
 
   setMain(ph: ProfilePhotoDto): void {
     this.api.put(ApiEndpoints.profiles.setMainPhoto(ph.encryptedPhotoId)).subscribe((r) => {
-      if (r.success) { this.toast.success('Main photo updated.'); this.loadProfile(); }
+      if (r.success) {
+        const session = this.auth.session();
+        if (session) {
+          this.auth.setSession({ ...session, avatarUrl: ph.url });
+        }
+        this.toast.success('Main photo updated.');
+        this.loadProfile();
+      }
       else this.toast.error(r.message || 'Failed.');
     });
   }
 
   deletePhoto(ph: ProfilePhotoDto): void {
     this.api.delete(ApiEndpoints.profiles.deletePhoto(ph.encryptedPhotoId)).subscribe((r) => {
-      if (r.success) { this.toast.info('Photo removed.'); this.loadProfile(); }
+      if (r.success) {
+        if (ph.isMain) {
+          const session = this.auth.session();
+          if (session) this.auth.setSession({ ...session, avatarUrl: '' });
+        }
+        this.toast.info('Photo removed.');
+        this.loadProfile();
+      }
       else this.toast.error(r.message || 'Failed.');
     });
   }

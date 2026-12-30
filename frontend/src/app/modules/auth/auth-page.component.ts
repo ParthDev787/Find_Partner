@@ -18,7 +18,7 @@ import { ToastService } from '../../core/services/toast.service';
     <div class="min-h-screen flex flex-col bg-transparent">
       <!-- Frosted Glass Brand Bar -->
       <header class="w-full glass-nav">
-        <div class="flex items-center px-6 max-w-7xl mx-auto h-16 gap-3">
+        <div class="flex items-center px-4 sm:px-6 max-w-7xl mx-auto h-14 sm:h-16 gap-2.5 sm:gap-3">
           <span class="w-10 h-10 rounded-xl bg-accent border-2 border-base-content shadow-[2px_2px_0_var(--color-base-content)] flex items-center justify-center text-accent-content">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-5">
               <path d="m11.645 20.91-.007-.003-.022-.012a15.247 15.247 0 0 1-.383-.218 25.18 25.18 0 0 1-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0 1 12 5.052 5.5 5.5 0 0 1 16.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 0 1-4.244 3.17 15.247 15.247 0 0 1-.383.219l-.022.012-.007.004-.003.001a.752.752 0 0 1-.704 0l-.003-.001Z" />
@@ -32,11 +32,11 @@ import { ToastService } from '../../core/services/toast.service';
         <div class="card w-full max-w-md overflow-hidden">
           <div class="glass-butter border-b-2 border-base-content px-6 py-5 text-center">
             <h1 class="text-2xl font-extrabold tracking-tight text-base-content">Find Your Match</h1>
-            <p class="text-xs opacity-75 font-semibold mt-1">Modular Dating · SignalR Live · E2EE Chat</p>
+            <p class="text-xs opacity-75 font-semibold mt-1">Meet Genuine People · Live &amp; Private Chat</p>
           </div>
 
-          <div class="card-body gap-4 p-6">
-            <div role="tablist" class="tabs tabs-boxed">
+          <div class="card-body gap-4 p-4 sm:p-6">
+            <div role="tablist" class="tabs tabs-boxed w-full">
               <button type="button" role="tab" class="tab flex-1" [class.tab-active]="mode() === 'login'" (click)="mode.set('login')">
                 Sign In
               </button>
@@ -61,7 +61,7 @@ import { ToastService } from '../../core/services/toast.service';
               <div class="divider text-xs opacity-60">Quick Demo Accounts</div>
               <div class="grid grid-cols-2 gap-2">
                 <button type="button" class="btn btn-outline btn-xs rounded-lg" (click)="fillDemo('alex', 'Demo@123')">
-                  Member (alex)
+                  Alex (&#64;alex)
                 </button>
                 <button type="button" class="btn btn-outline btn-secondary btn-xs rounded-lg" (click)="fillDemo('admin', 'Admin@123')">
                   Admin (admin)

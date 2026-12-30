@@ -1,6 +1,7 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { environment } from '../../../environments/environment';
+import { resolveMemberAvatar } from '../../core/utils/avatar-fallback';
+import { UserProfileDto } from '../../core/models/api.models';
 import { MemberActivityService } from '../../core/services/member-activity.service';
 
 @Component({
@@ -8,8 +9,8 @@ import { MemberActivityService } from '../../core/services/member-activity.servi
   standalone: true,
   imports: [RouterLink],
   template: `
-    <div class="max-w-5xl mx-auto space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="max-w-5xl mx-auto w-full flex flex-col gap-4 md:h-full md:min-h-0">
+      <div class="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 class="text-2xl font-extrabold tracking-tight">Favourite Profiles</h1>
           <p class="text-sm opacity-70">Your bookmarked people to revisit and connect with anytime</p>
@@ -19,12 +20,12 @@ import { MemberActivityService } from '../../core/services/member-activity.servi
         </span>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 content-start md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 pb-1 sleek-scroll">
         @for (p of activity.favourites(); track p.encryptedUserId) {
           <div class="card p-3 gap-3 hover:-translate-y-1 transition-transform">
             <div class="relative h-52 rounded-2xl overflow-hidden border-2 border-base-content cursor-pointer"
                  (click)="activity.openProfile(p)">
-              <img [src]="resolveAvatar(p.avatarUrl)" [alt]="p.fullName" class="w-full h-full object-cover" />
+              <img [src]="resolveAvatar(p)" [alt]="p.fullName" class="w-full h-full object-cover" />
               <button type="button"
                       class="btn btn-square btn-xs bg-accent text-accent-content border-2 border-base-content absolute top-2.5 right-2.5 rounded-lg"
                       title="Remove from Favourites"
@@ -73,8 +74,7 @@ export class FavouritesPageComponent implements OnInit {
     this.activity.ensureLoaded();
   }
 
-  resolveAvatar(url?: string): string {
-    if (!url) return 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=500';
-    return url.startsWith('/uploads/') ? `${environment.websiteApiBaseUrl}${url}` : url;
+  resolveAvatar(member: UserProfileDto): string {
+    return resolveMemberAvatar(member.avatarUrl, member.fullName, member.encryptedUserId);
   }
 }

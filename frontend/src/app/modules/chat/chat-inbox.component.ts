@@ -11,6 +11,7 @@ import { CryptoService } from '../../core/services/crypto.service';
 import { MemberActivityService } from '../../core/services/member-activity.service';
 import { RealtimeService } from '../../core/services/realtime.service';
 import { ToastService } from '../../core/services/toast.service';
+import { resolveMemberAvatar } from '../../core/utils/avatar-fallback';
 
 interface DisplayChatMessage extends ChatMessageDto {
   displayText: string;
@@ -22,7 +23,7 @@ interface DisplayChatMessage extends ChatMessageDto {
   standalone: true,
   imports: [FormsModule],
   template: `
-    <div class="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-4 h-[calc(100vh-9.5rem)] md:h-[calc(100vh-6.25rem)]">
+    <div class="max-w-6xl mx-auto w-full grid grid-cols-1 md:grid-cols-3 gap-4 h-[calc(100vh-9.5rem)] md:h-full md:min-h-0">
       <!-- Conversations List (hidden on mobile when a conversation is open) -->
       <div class="card bg-base-100 border border-base-300 shadow overflow-hidden flex flex-col"
            [class.hidden]="!!selected()"
@@ -39,7 +40,7 @@ interface DisplayChatMessage extends ChatMessageDto {
                     (click)="selectConversation(c)">
               <div class="avatar" [class.online]="c.partnerIsOnline">
                 <div class="w-11 rounded-full">
-                  <img [src]="c.partnerAvatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200'" [alt]="c.partnerName" />
+                  <img [src]="resolveAvatar(c.partnerAvatarUrl, c.partnerName, c.encryptedConversationId)" [alt]="c.partnerName" />
                 </div>
               </div>
               <div class="flex-1 min-w-0">
@@ -73,7 +74,7 @@ interface DisplayChatMessage extends ChatMessageDto {
               </button>
               <div class="avatar" [class.online]="conv.partnerIsOnline">
                 <div class="w-9 rounded-full">
-                  <img [src]="conv.partnerAvatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200'" />
+                  <img [src]="resolveAvatar(conv.partnerAvatarUrl, conv.partnerName, conv.encryptedConversationId)" />
                 </div>
               </div>
               <div>
@@ -86,12 +87,12 @@ interface DisplayChatMessage extends ChatMessageDto {
 
             <div class="flex items-center gap-2">
               <label class="label cursor-pointer gap-1.5 py-0">
-                <span class="text-xs font-semibold">{{ useE2ee() ? '🔒 E2EE ON' : '🔓 Standard' }}</span>
+                <span class="text-xs font-semibold">{{ useE2ee() ? '🔒 Private Chat' : '🔓 Standard' }}</span>
                 <input type="checkbox" class="toggle toggle-success toggle-xs"
                        [checked]="useE2ee()" (change)="useE2ee.set(!useE2ee())" />
               </label>
-              <button type="button" class="btn btn-ghost btn-xs text-warning" (click)="reportPartner(conv)">Report</button>
-              <button type="button" class="btn btn-ghost btn-xs text-error" (click)="blockPartner(conv)">Block</button>
+              <button type="button" class="btn btn-outline btn-xs rounded-lg text-base-content hover:bg-warning hover:text-warning-content" (click)="reportPartner(conv)">Report</button>
+              <button type="button" class="btn btn-outline btn-xs rounded-lg text-error hover:bg-error hover:text-error-content" (click)="blockPartner(conv)">Block</button>
             </div>
           </div>
 
@@ -109,7 +110,7 @@ interface DisplayChatMessage extends ChatMessageDto {
                     <span class="badge badge-xs"
                           [class.badge-success]="m.verificationStatus === 'verified'"
                           [class.badge-error]="m.verificationStatus === 'tampered'">
-                      {{ m.verificationStatus === 'verified' ? '🔒 E2EE' : '🔒' }}
+                      {{ m.verificationStatus === 'verified' ? '🔒 Encrypted' : '🔒' }}
                     </span>
                   }
                 </div>
@@ -125,18 +126,18 @@ interface DisplayChatMessage extends ChatMessageDto {
             }
           </div>
 
-          <form class="p-3 border-t border-base-300 flex gap-2" (ngSubmit)="send()">
-            <input class="input input-bordered input-sm flex-1"
+          <form class="p-3 border-t border-base-300 flex gap-2 shrink-0" (ngSubmit)="send()">
+            <input class="input input-bordered input-sm flex-1 min-w-0"
                    [(ngModel)]="draft" name="draft"
                    (input)="onTyping()"
-                   [placeholder]="useE2ee() ? 'Write an end-to-end encrypted message...' : 'Write a message...'" />
-            <button type="submit" class="btn btn-primary btn-sm" [disabled]="!draft.trim()">
+                   [placeholder]="useE2ee() ? 'Write a private message...' : 'Write a message...'" />
+            <button type="submit" class="btn btn-primary btn-sm shrink-0" [disabled]="!draft.trim()">
               {{ sending() ? 'Sending...' : 'Send' }}
             </button>
           </form>
         } @else {
           <div class="flex-1 flex items-center justify-center opacity-60 text-sm p-8">
-            Select a conversation to view real-time encrypted messages.
+            Select a conversation to start chatting.
           </div>
         }
       </div>
@@ -241,6 +242,8 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
 
   reportForm = { category: 'Harassment', otherIssue: '', details: '' };
 
+  readonly resolveAvatar = resolveMemberAvatar;
+
   @ViewChild('messageScroll') private messageScroll?: ElementRef<HTMLDivElement>;
 
   draft = '';
@@ -327,7 +330,10 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
     this.api.get<ConversationSummaryDto[]>(ApiEndpoints.chat.conversations).subscribe((r) => {
       if (r.success && r.data) {
         this.conversations.set(r.data);
-        if (!this.selected() && r.data.length > 0) this.selectConversation(r.data[0]);
+        // On desktop show split-pane first thread automatically; on mobile show contacts list first.
+        if (!this.selected() && r.data.length > 0 && window.innerWidth >= 768) {
+          this.selectConversation(r.data[0]);
+        }
       }
     });
   }

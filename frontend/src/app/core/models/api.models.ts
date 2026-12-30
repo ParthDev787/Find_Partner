@@ -19,6 +19,8 @@ export interface UserProfileDto {
   interests: string[];
   email?: string | null;
   showEmailToOthers?: boolean;
+  planCode?: string;
+  maxPhotos?: number;
 }
 
 export interface ProfilePhotoDto {
@@ -55,6 +57,7 @@ export interface DiscoveryCardDto {
   age: number;
   gender: string;
   city: string;
+  country?: string;
   occupation: string;
   lookingFor: string;
   bio: string;
@@ -168,6 +171,7 @@ export interface SubscriptionPlanDto {
   superLikesPerWeek: number;
   seeWhoLikedYou: boolean;
   features: string[];
+  maxPhotos?: number;
 }
 
 export interface UserSubscriptionDto {
@@ -180,6 +184,7 @@ export interface UserSubscriptionDto {
   superLikesPerWeek: number;
   seeWhoLikedYou: boolean;
   expiresAtUtc?: string;
+  maxPhotos?: number;
 }
 
 export interface SafetyReportDto {
@@ -228,6 +233,14 @@ export interface PortalPermissionRuleDto {
   websiteAllowed: boolean;
   appAllowed: boolean;
   adminAllowed: boolean;
+  controllerName?: string;
+  routesSummary?: string;
+}
+
+export interface SyncPortalApisResultDto {
+  addedCount: number;
+  updatedCount: number;
+  totalRules: number;
 }
 
 export interface RoleSummaryDto {
@@ -243,14 +256,6 @@ export interface AdminUserAccessDto {
   roles: string[];
   directOverrides: string[];
   effectivePermissions: string[];
-}
-
-export interface PhotoModerationItemDto {
-  encryptedPhotoId: string;
-  ownerUsername: string;
-  ownerFullName: string;
-  url: string;
-  uploadedAtUtc: string;
 }
 
 export type FeatureStage = 'Disabled' | 'Alpha' | 'Beta' | 'Live';
@@ -303,7 +308,6 @@ export interface AdminDashboardStatsDto {
   totalMessages: number;
   pendingReports: number;
   totalReports: number;
-  pendingPhotos: number;
   feedbackCount: number;
   alphaFeatures: number;
   betaFeatures: number;

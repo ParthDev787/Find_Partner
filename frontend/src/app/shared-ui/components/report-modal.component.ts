@@ -1,5 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { NavigationEnd, Router } from '@angular/router';
+import { filter } from 'rxjs';
 import { ApiEndpoints } from '../../core/api-client/api-endpoints';
 import { PortalApiService } from '../../core/api-client/portal-api.service';
 import { AuthStore } from '../../core/auth/auth.store';
@@ -15,6 +17,8 @@ import { ToastService } from '../../core/services/toast.service';
             aria-label="Report Issue"
             title="Report Issue or Feedback"
             class="btn btn-primary btn-sm rounded-full shadow-xl fixed bottom-20 md:bottom-5 right-3 md:right-5 z-30 px-2.5 md:px-3.5"
+            [class.hidden]="isChatRoute()"
+            [class.md:inline-flex]="isChatRoute()"
             (click)="open.set(true)">
       <span>🐞</span>
       <span class="hidden md:inline">Report Issue</span>
@@ -34,7 +38,7 @@ import { ToastService } from '../../core/services/toast.service';
               <select class="select select-bordered select-sm w-full" [(ngModel)]="category">
                 <option value="Bug">Bug / Issue</option>
                 <option value="Feature">Feature Suggestion</option>
-                <option value="Chat">Chat / Realtime / E2EE</option>
+                <option value="Chat">Chat &amp; Messages</option>
                 <option value="Other">Other</option>
               </select>
             </div>
@@ -91,8 +95,16 @@ export class ReportModalComponent {
   private readonly api = inject(PortalApiService);
   private readonly auth = inject(AuthStore);
   private readonly toast = inject(ToastService);
+  private readonly router = inject(Router);
 
+  readonly isChatRoute = signal(this.router.url.startsWith('/chat'));
   readonly open = signal(false);
+
+  constructor() {
+    this.router.events
+      .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
+      .subscribe((e) => this.isChatRoute.set(e.urlAfterRedirects.startsWith('/chat')));
+  }
   readonly submitting = signal(false);
   category = 'Bug';
   description = '';

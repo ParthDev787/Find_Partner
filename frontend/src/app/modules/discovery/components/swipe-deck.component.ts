@@ -62,11 +62,11 @@ export type SwipeActionType = 'Like' | 'SuperLike' | 'Pass';
       }
     </div>
 
-    <p class="text-center text-xs opacity-65 mt-3">
+    <p class="text-center text-xs opacity-65 mt-2">
       Drag card <strong>left (Pass)</strong>, <strong>right (Like)</strong>, or <strong>up (Super Like)</strong> — or use arrow keys / buttons below
     </p>
 
-    <div class="flex justify-center items-center gap-3.5 sm:gap-4 mt-3 sm:mt-4">
+    <div class="flex justify-center items-center gap-3.5 sm:gap-4 mt-2.5">
       <button type="button"
               (click)="triggerSwipe('Pass')"
               title="Pass (Swipe Left / ←)"

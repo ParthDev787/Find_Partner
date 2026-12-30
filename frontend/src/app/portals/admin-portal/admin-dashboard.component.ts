@@ -2,7 +2,6 @@ import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
-import { environment } from '../../../environments/environment';
 import { ApiEndpoints } from '../../core/api-client/api-endpoints';
 import { PortalApiService } from '../../core/api-client/portal-api.service';
 import {
@@ -13,10 +12,10 @@ import {
   FeatureFlagDto,
   FeatureStage,
   FeedbackSubmissionDto,
-  PhotoModerationItemDto,
   PortalPermissionRuleDto,
   RoleSummaryDto,
-  SafetyReportDto
+  SafetyReportDto,
+  SyncPortalApisResultDto
 } from '../../core/models/api.models';
 import { AdminRealtimeService } from '../../core/services/admin-realtime.service';
 import { FeatureFlagsService } from '../../core/services/feature-flags.service';
@@ -27,8 +26,8 @@ import { ToastService } from '../../core/services/toast.service';
   standalone: true,
   imports: [FormsModule, RouterLink],
   template: `
-    <div class="max-w-6xl mx-auto space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="max-w-7xl mx-auto w-full flex flex-col gap-3 md:h-full md:min-h-0">
+      <div class="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 class="text-2xl font-extrabold tracking-tight">{{ sectionTitle() }}</h1>
           <p class="text-xs opacity-70">{{ sectionSubtitle() }}</p>
@@ -68,14 +67,14 @@ import { ToastService } from '../../core/services/toast.service';
       }
 
       @if (tab() === 'dashboard') {
-        <div class="space-y-4">
+        <div class="space-y-4 md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 sleek-scroll">
           <!-- Primary KPI Summary Cards -->
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <button type="button" (click)="goTo('roles')" class="card p-4 text-left hover:-translate-y-0.5 transition-transform cursor-pointer">
+            <button type="button" (click)="goTo('roles')" class="card p-3 sm:p-4 text-left hover:-translate-y-0.5 transition-transform cursor-pointer min-w-0">
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
-                  <p class="text-[11px] font-bold uppercase tracking-wider opacity-65">Total Users</p>
-                  <p class="text-2xl sm:text-3xl font-extrabold mt-0.5">{{ stats()?.totalUsers ?? users().length }}</p>
+                  <p class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider opacity-65 truncate">Total Users</p>
+                  <p class="text-xl sm:text-3xl font-extrabold mt-0.5">{{ stats()?.totalUsers ?? users().length }}</p>
                 </div>
                 <span class="w-9 h-9 rounded-xl bg-info text-info-content border-2 border-base-content flex items-center justify-center shrink-0">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="size-5">
@@ -88,11 +87,11 @@ import { ToastService } from '../../core/services/toast.service';
               </p>
             </button>
 
-            <button type="button" (click)="goTo('roles')" class="card p-4 text-left hover:-translate-y-0.5 transition-transform cursor-pointer">
+            <button type="button" (click)="goTo('roles')" class="card p-3 sm:p-4 text-left hover:-translate-y-0.5 transition-transform cursor-pointer min-w-0">
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
-                  <p class="text-[11px] font-bold uppercase tracking-wider opacity-65">Active Members</p>
-                  <p class="text-2xl sm:text-3xl font-extrabold mt-0.5">{{ stats()?.activeLast24hUsers ?? '—' }}</p>
+                  <p class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider opacity-65 truncate">Active Members</p>
+                  <p class="text-xl sm:text-3xl font-extrabold mt-0.5">{{ stats()?.activeLast24hUsers ?? '—' }}</p>
                 </div>
                 <span class="w-9 h-9 rounded-xl bg-success text-success-content border-2 border-base-content flex items-center justify-center shrink-0">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="size-5">
@@ -106,11 +105,11 @@ import { ToastService } from '../../core/services/toast.service';
               </p>
             </button>
 
-            <div class="card p-4 text-left">
+            <div class="card p-3 sm:p-4 text-left min-w-0">
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
-                  <p class="text-[11px] font-bold uppercase tracking-wider opacity-65">Matches &amp; Chat</p>
-                  <p class="text-2xl sm:text-3xl font-extrabold mt-0.5">{{ stats()?.totalMatches ?? '—' }}</p>
+                  <p class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider opacity-65 truncate">Matches &amp; Chat</p>
+                  <p class="text-xl sm:text-3xl font-extrabold mt-0.5">{{ stats()?.totalMatches ?? '—' }}</p>
                 </div>
                 <span class="w-9 h-9 rounded-xl bg-primary text-primary-content border-2 border-base-content flex items-center justify-center shrink-0">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="size-5">
@@ -123,12 +122,12 @@ import { ToastService } from '../../core/services/toast.service';
               </p>
             </div>
 
-            <button type="button" (click)="goTo('safety')" class="card p-4 text-left hover:-translate-y-0.5 transition-transform cursor-pointer">
+            <button type="button" (click)="goTo('safety')" class="card p-3 sm:p-4 text-left hover:-translate-y-0.5 transition-transform cursor-pointer min-w-0">
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
-                  <p class="text-[11px] font-bold uppercase tracking-wider opacity-65">Pending Queue</p>
-                  <p class="text-2xl sm:text-3xl font-extrabold mt-0.5">
-                    {{ (stats()?.pendingReports ?? pendingReportsList().length) + (stats()?.pendingPhotos ?? photos().length) }}
+                  <p class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider opacity-65 truncate">Pending Reports</p>
+                  <p class="text-xl sm:text-3xl font-extrabold mt-0.5">
+                    {{ stats()?.pendingReports ?? pendingReportsList().length }}
                   </p>
                 </div>
                 <span class="w-9 h-9 rounded-xl border-2 border-base-content flex items-center justify-center shrink-0"
@@ -142,7 +141,7 @@ import { ToastService } from '../../core/services/toast.service';
                 </span>
               </div>
               <p class="text-[11px] opacity-70 mt-2 truncate">
-                {{ stats()?.pendingReports ?? pendingReportsList().length }} reports · {{ stats()?.pendingPhotos ?? photos().length }} photos
+                {{ stats()?.totalReports ?? safetyReports().length }} total reports recorded
               </p>
             </button>
           </div>
@@ -307,10 +306,10 @@ import { ToastService } from '../../core/services/toast.service';
                     <span class="text-[10px] font-bold uppercase tracking-wider opacity-60">Roles &amp; Users</span>
                     <span class="text-base font-extrabold mt-0.5">{{ roles().length }} <span class="text-[11px] font-semibold opacity-65">roles →</span></span>
                   </button>
-                  <button type="button" (click)="goTo('photos')"
+                  <button type="button" (click)="goTo('features')"
                           class="p-2.5 rounded-xl border border-base-content/15 hover:bg-base-100/70 transition-colors text-left flex flex-col justify-between">
-                    <span class="text-[10px] font-bold uppercase tracking-wider opacity-60">Photo Queue</span>
-                    <span class="text-base font-extrabold mt-0.5">{{ stats()?.pendingPhotos ?? photos().length }} <span class="text-[11px] font-semibold opacity-65">pending →</span></span>
+                    <span class="text-[10px] font-bold uppercase tracking-wider opacity-60">Features</span>
+                    <span class="text-base font-extrabold mt-0.5">{{ features().length }} <span class="text-[11px] font-semibold opacity-65">flags →</span></span>
                   </button>
                   <button type="button" (click)="goTo('feedback')"
                           class="p-2.5 rounded-xl border border-base-content/15 hover:bg-base-100/70 transition-colors text-left flex flex-col justify-between">
@@ -325,67 +324,189 @@ import { ToastService } from '../../core/services/toast.service';
       }
 
       @if (tab() === 'apis') {
-        <div class="card p-4 overflow-auto max-h-[calc(100vh-11.5rem)] sleek-scroll">
-          @if (loading() && apiRules().length === 0) {
-            <div class="flex items-center justify-center gap-2 py-10 opacity-70 text-sm">
-              <span class="loading loading-spinner loading-md"></span>
-              Loading Portal API access matrix...
+        <div class="flex flex-col gap-3 md:flex-1 md:min-h-0">
+          <!-- Action Toolbar: + Add New API, Sync Controllers, Developer Guide -->
+          <div class="card p-3.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+            <div class="text-xs opacity-75">
+              Showing <b>{{ apiRules().length }}</b> registered API permission rule(s) across Website, App &amp; Admin portals.
             </div>
-          } @else {
-            <table class="table table-sm align-middle">
-              <thead>
-                <tr>
-                  <th>Module</th>
-                  <th>Permission</th>
-                  <th>Description</th>
-                  <th class="text-center">Website (:5150)</th>
-                  <th class="text-center">App (:5152)</th>
-                  <th class="text-center">Admin (:5151)</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (rule of apiRules(); track rule.permissionCode) {
-                  <tr>
-                    <td>
-                      <span class="badge badge-outline badge-xs font-bold uppercase">{{ rule.moduleCode }}</span>
-                    </td>
-                    <td class="font-mono text-xs font-semibold">{{ rule.permissionCode }}</td>
-                    <td class="text-xs opacity-85">{{ rule.description }}</td>
-                    <td class="text-center">
-                      <input type="checkbox" class="toggle toggle-xs toggle-primary"
-                             [checked]="rule.websiteAllowed"
-                             (change)="togglePortal(rule.permissionCode, 'Website', !rule.websiteAllowed)" />
-                    </td>
-                    <td class="text-center">
-                      <input type="checkbox" class="toggle toggle-xs toggle-primary"
-                             [checked]="rule.appAllowed"
-                             (change)="togglePortal(rule.permissionCode, 'App', !rule.appAllowed)" />
-                    </td>
-                    <td class="text-center">
-                      <input type="checkbox" class="toggle toggle-xs toggle-primary"
-                             [checked]="rule.adminAllowed"
-                             [disabled]="rule.permissionCode === 'admin.permissions'"
-                             (change)="togglePortal(rule.permissionCode, 'Admin', !rule.adminAllowed)" />
-                    </td>
-                  </tr>
-                } @empty {
-                  <tr>
-                    <td colspan="6" class="text-center py-8 text-sm opacity-65">
-                      No API permission rules loaded yet.
-                    </td>
-                  </tr>
-                }
-              </tbody>
-            </table>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" class="btn btn-outline btn-sm rounded-xl" (click)="showDevGuide.set(!showDevGuide())">
+                {{ showDevGuide() ? 'Hide Guide' : 'Developer Guide' }}
+              </button>
+              <button type="button" class="btn btn-outline btn-sm rounded-xl" [disabled]="syncingApis()" (click)="syncPortalApis()">
+                {{ syncingApis() ? 'Syncing...' : '↻ Sync Controllers' }}
+              </button>
+              <button type="button" class="btn btn-primary btn-sm rounded-xl" (click)="showAddApiForm.set(!showAddApiForm())">
+                {{ showAddApiForm() ? '✕ Close' : '+ Add New API' }}
+              </button>
+            </div>
+          </div>
+
+          <!-- + Add New API Rule Form -->
+          @if (showAddApiForm()) {
+            <div class="card p-4 space-y-3 border-2 border-base-content">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 class="font-extrabold text-base">Register New Portal API Rule</h2>
+                  <p class="text-xs opacity-70">Matches <code>[RequireApiPermission("&lt;permission&gt;")]</code> on your C# Controller method.</p>
+                </div>
+              </div>
+
+              <form class="space-y-3" (ngSubmit)="createPortalApi()">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div>
+                    <label class="text-[11px] font-bold uppercase opacity-70">Module Code *</label>
+                    <input class="input input-sm w-full mt-0.5" [(ngModel)]="newApiRule.moduleCode" name="apiModule"
+                           placeholder="e.g. events" required />
+                  </div>
+                  <div>
+                    <label class="text-[11px] font-bold uppercase opacity-70">Permission Code *</label>
+                    <input class="input input-sm w-full mt-0.5 font-mono" [(ngModel)]="newApiRule.permissionCode" name="apiPerm"
+                           placeholder="e.g. events.view" required />
+                  </div>
+                  <div>
+                    <label class="text-[11px] font-bold uppercase opacity-70">Controller Name</label>
+                    <input class="input input-sm w-full mt-0.5 font-mono" [(ngModel)]="newApiRule.controllerName" name="apiController"
+                           placeholder="e.g. EventsController" />
+                  </div>
+                  <div>
+                    <label class="text-[11px] font-bold uppercase opacity-70">Route(s)</label>
+                    <input class="input input-sm w-full mt-0.5 font-mono" [(ngModel)]="newApiRule.routesSummary" name="apiRoutes"
+                           placeholder="GET /api/events" />
+                  </div>
+                </div>
+
+                <div>
+                  <label class="text-[11px] font-bold uppercase opacity-70">Description</label>
+                  <input class="input input-sm w-full mt-0.5" [(ngModel)]="newApiRule.description" name="apiDesc"
+                         placeholder="What does this API allow users or admins to do?" />
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div class="flex flex-wrap items-center gap-4 text-xs font-semibold">
+                    <span class="text-[11px] uppercase font-bold opacity-65">Allow Portals:</span>
+                    <label class="flex items-center gap-1.5 cursor-pointer">
+                      <input type="checkbox" class="checkbox checkbox-xs checkbox-primary" [(ngModel)]="newApiRule.websiteAllowed" name="apiWeb" />
+                      <span>Website (:5150)</span>
+                    </label>
+                    <label class="flex items-center gap-1.5 cursor-pointer">
+                      <input type="checkbox" class="checkbox checkbox-xs checkbox-primary" [(ngModel)]="newApiRule.appAllowed" name="apiApp" />
+                      <span>App (:5152)</span>
+                    </label>
+                    <label class="flex items-center gap-1.5 cursor-pointer">
+                      <input type="checkbox" class="checkbox checkbox-xs checkbox-primary" [(ngModel)]="newApiRule.adminAllowed" name="apiAdm" />
+                      <span>Admin (:5151)</span>
+                    </label>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-3 text-xs font-semibold">
+                    <span class="text-[11px] uppercase font-bold opacity-65">Grant Roles:</span>
+                    @for (r of roles(); track r.roleName) {
+                      <label class="flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" class="checkbox checkbox-xs checkbox-secondary"
+                               [checked]="newApiRule.grantRoles.includes(r.roleName)"
+                               (change)="toggleNewApiRole(r.roleName)" />
+                        <span>{{ r.roleName }}</span>
+                      </label>
+                    }
+                    <button type="submit" class="btn btn-primary btn-sm rounded-xl">+ Save API Rule</button>
+                  </div>
+                </div>
+              </form>
+            </div>
           }
+
+          <!-- Proper Developer Architecture Guide -->
+          @if (showDevGuide()) {
+            <div class="card p-4 space-y-2.5 text-xs">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-extrabold text-sm">How Future Developers Should Add a New API Module &amp; Controller</h2>
+                <button type="button" class="btn btn-ghost btn-xs" (click)="copyControllerTemplate()">Copy Template</button>
+              </div>
+              <ol class="list-decimal pl-5 space-y-1 opacity-85">
+                <li><b>DTO &amp; Route Constant</b>: Add records to <code>api/Core/FinalDating.Core/DTOs/AllDtos.cs</code> and route constants to <code>api/Core/FinalDating.Core/ApiClient/ApiEndpoints.cs</code>.</li>
+                <li><b>Module Folder</b>: Create <code>api/Modules/FinalDating.Module.&lt;Name&gt;/</code> with <code>Services/&lt;Name&gt;Service.cs</code> (inherit <code>FeatureServiceBase</code>), <code>Controllers/&lt;Name&gt;Controller.cs</code> (inherit <code>EnvelopeControllerBase</code>), and <code>&lt;Name&gt;Module.cs</code> (implement <code>IApiModule</code>).</li>
+                <li><b>Annotate Endpoints</b>: Add <code>[Authorize]</code>, <code>[Route(ApiEndpoints.&lt;Name&gt;.Base)]</code>, and <code>[RequireApiPermission("module.action")]</code> on every action method.</li>
+                <li><b>Register Portal Host</b>: Add project reference + <code>.AddFeatureModule&lt;&lt;Name&gt;Module&gt;(registry, mvc)</code> in <code>FinalDating.Api.Website/Program.cs</code> (and/or Admin/App).</li>
+                <li><b>Auto-Sync</b>: On startup or click <b>↻ Sync Controllers</b> above, controller names, routes, and permissions sync automatically here — or add via <b>+ Add New API</b> first.</li>
+              </ol>
+              <pre class="p-3 rounded-xl bg-base-200/80 border border-base-content/20 font-mono text-[11px] overflow-x-auto sleek-scroll">{{ controllerTemplate }}</pre>
+            </div>
+          }
+
+          <!-- Portal API Matrix Table -->
+          <div class="card p-3 sm:p-4 overflow-auto md:flex-1 md:min-h-0 sleek-scroll">
+            @if (loading() && apiRules().length === 0) {
+              <div class="flex items-center justify-center gap-2 py-10 opacity-70 text-sm">
+                <span class="loading loading-spinner loading-md"></span>
+                Loading Portal API access matrix...
+              </div>
+            } @else {
+              <table class="table table-sm w-full min-w-[700px] align-middle">
+                <thead class="sticky top-0 z-10 bg-base-100/95 backdrop-blur-sm">
+                  <tr>
+                    <th>Module</th>
+                    <th>Controller &amp; Route</th>
+                    <th>Permission</th>
+                    <th>Description</th>
+                    <th class="text-center">Website (:5150)</th>
+                    <th class="text-center">App (:5152)</th>
+                    <th class="text-center">Admin (:5151)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (rule of apiRules(); track rule.permissionCode) {
+                    <tr>
+                      <td>
+                        <span class="badge badge-outline badge-xs font-bold uppercase">{{ rule.moduleCode }}</span>
+                      </td>
+                      <td class="max-w-[230px]">
+                        <div class="font-mono text-xs font-bold truncate">{{ rule.controllerName || 'Manual Rule' }}</div>
+                        @if (rule.routesSummary) {
+                          <div class="font-mono text-[10px] opacity-65 truncate" [title]="rule.routesSummary">
+                            {{ rule.routesSummary }}
+                          </div>
+                        }
+                      </td>
+                      <td class="font-mono text-xs font-semibold">{{ rule.permissionCode }}</td>
+                      <td class="text-xs opacity-85">{{ rule.description }}</td>
+                      <td class="text-center">
+                        <input type="checkbox" class="toggle toggle-xs toggle-primary"
+                               [checked]="rule.websiteAllowed"
+                               (change)="togglePortal(rule.permissionCode, 'Website', !rule.websiteAllowed)" />
+                      </td>
+                      <td class="text-center">
+                        <input type="checkbox" class="toggle toggle-xs toggle-primary"
+                               [checked]="rule.appAllowed"
+                               (change)="togglePortal(rule.permissionCode, 'App', !rule.appAllowed)" />
+                      </td>
+                      <td class="text-center">
+                        <input type="checkbox" class="toggle toggle-xs toggle-primary"
+                               [checked]="rule.adminAllowed"
+                               [disabled]="rule.permissionCode === 'admin.permissions'"
+                               (change)="togglePortal(rule.permissionCode, 'Admin', !rule.adminAllowed)" />
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td colspan="7" class="text-center py-8 text-sm opacity-65">
+                        No API permission rules loaded yet.
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            }
+          </div>
         </div>
       }
 
       @if (tab() === 'roles') {
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch md:flex-1 md:min-h-0">
           <!-- Left: Create Role + Select Role -->
-          <div class="lg:col-span-5 space-y-4">
-            <div class="card p-4 space-y-3">
+          <div class="lg:col-span-5 flex flex-col gap-3 md:min-h-0">
+            <div class="card p-4 space-y-3 shrink-0">
               <h2 class="font-extrabold text-base">Create New Role</h2>
               <form class="flex gap-2" (ngSubmit)="createRole()">
                 <input class="input input-sm flex-1" [(ngModel)]="newRoleName" name="newRoleName" placeholder="e.g. Support, Analyst..." />
@@ -393,7 +514,7 @@ import { ToastService } from '../../core/services/toast.service';
               </form>
             </div>
 
-            <div class="card p-4 space-y-2.5 max-h-[calc(100vh-20rem)] overflow-y-auto sleek-scroll">
+            <div class="card p-4 space-y-2.5 md:flex-1 md:min-h-0 overflow-y-auto sleek-scroll">
               <div class="flex items-center justify-between">
                 <h2 class="font-extrabold text-base">Roles</h2>
                 <span class="badge badge-outline badge-sm">{{ roles().length }}</span>
@@ -417,8 +538,8 @@ import { ToastService } from '../../core/services/toast.service';
           </div>
 
           <!-- Right: Interactive Role Permissions Matrix -->
-          <div class="lg:col-span-7 space-y-4">
-            <div class="card p-4 space-y-3">
+          <div class="lg:col-span-7 flex flex-col gap-3 md:min-h-0">
+            <div class="card p-4 space-y-3 shrink-0">
               @if (activeRole(); as role) {
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -448,7 +569,7 @@ import { ToastService } from '../../core/services/toast.service';
             </div>
 
             <!-- Users & Role Assignment (internal scroll to fit screen) -->
-            <div class="card p-4 flex flex-col max-h-[24rem] overflow-hidden">
+            <div class="card p-4 flex flex-col md:flex-1 md:min-h-0 overflow-hidden max-h-[26rem] md:max-h-none">
               <div class="flex items-center justify-between pb-3 shrink-0 border-b border-base-content/10">
                 <h2 class="font-extrabold text-base">Users &amp; Role Assignment</h2>
                 <span class="badge badge-outline badge-sm">{{ users().length }}</span>
@@ -480,31 +601,10 @@ import { ToastService } from '../../core/services/toast.service';
         </div>
       }
 
-      @if (tab() === 'photos') {
-        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-          @for (ph of photos(); track ph.encryptedPhotoId) {
-            <div class="card overflow-hidden">
-              <img [src]="resolveUrl(ph.url)" class="h-48 w-full object-cover" />
-              <div class="card-body p-3">
-                <div class="text-sm font-bold">{{ ph.ownerFullName }} (&#64;{{ ph.ownerUsername }})</div>
-                <div class="card-actions justify-end mt-2">
-                  <button type="button" class="btn btn-error btn-xs" (click)="moderatePhoto(ph.encryptedPhotoId, false)">Reject</button>
-                  <button type="button" class="btn btn-success btn-xs" (click)="moderatePhoto(ph.encryptedPhotoId, true)">Approve</button>
-                </div>
-              </div>
-            </div>
-          } @empty {
-            <div class="card p-8 text-center col-span-full opacity-70 text-sm">
-              No pending photos waiting for approval.
-            </div>
-          }
-        </div>
-      }
-
       @if (tab() === 'safety') {
-        <div class="card p-4 overflow-auto max-h-[calc(100vh-11.5rem)] sleek-scroll">
-          <table class="table table-sm">
-            <thead>
+        <div class="card p-3 sm:p-4 overflow-auto md:flex-1 md:min-h-0 sleek-scroll">
+          <table class="table table-sm w-full min-w-[600px]">
+            <thead class="sticky top-0 z-10 bg-base-100/95 backdrop-blur-sm">
               <tr>
                 <th>Reporter</th>
                 <th>Reported</th>
@@ -543,9 +643,9 @@ import { ToastService } from '../../core/services/toast.service';
       }
 
       @if (tab() === 'feedback') {
-        <div class="card p-4 overflow-auto max-h-[calc(100vh-11.5rem)] sleek-scroll">
-          <table class="table table-sm">
-            <thead><tr><th>User</th><th>Category</th><th>Description</th><th>Attachments</th><th>Status</th></tr></thead>
+        <div class="card p-3 sm:p-4 overflow-auto md:flex-1 md:min-h-0 sleek-scroll">
+          <table class="table table-sm w-full min-w-[540px]">
+            <thead class="sticky top-0 z-10 bg-base-100/95 backdrop-blur-sm"><tr><th>User</th><th>Category</th><th>Description</th><th>Attachments</th><th>Status</th></tr></thead>
             <tbody>
               @for (f of feedbacks(); track f.encryptedFeedbackId) {
                 <tr>
@@ -564,9 +664,9 @@ import { ToastService } from '../../core/services/toast.service';
       }
 
       @if (tab() === 'features') {
-        <div class="space-y-5">
+        <div class="flex flex-col gap-4 md:flex-1 md:min-h-0">
           <!-- Create New Alpha/Beta Feature Flag -->
-          <div class="card p-4 space-y-3">
+          <div class="card p-4 space-y-3 shrink-0">
             <div>
               <h2 class="font-extrabold text-base">Register New Feature (Alpha → Beta → Live)</h2>
               <p class="text-xs opacity-70">
@@ -590,7 +690,7 @@ import { ToastService } from '../../core/services/toast.service';
           </div>
 
           <!-- Feature Rollout Cards -->
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 content-start md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 sleek-scroll">
             @for (f of features(); track f.key) {
               <div class="card p-5 space-y-3">
                 <div class="flex items-start justify-between gap-2">
@@ -658,9 +758,9 @@ import { ToastService } from '../../core/services/toast.service';
       }
 
       @if (tab() === 'audit') {
-        <div class="space-y-4">
+        <div class="flex flex-col gap-3 md:flex-1 md:min-h-0">
           <!-- Blockchain Hash-Chain Verification Status -->
-          <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
+          <div class="card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
             <div class="flex items-center gap-3 min-w-0">
               <span class="w-10 h-10 rounded-xl border-2 border-base-content flex items-center justify-center font-extrabold shrink-0"
                     [class.bg-success]="chainStatus()?.isValid !== false"
@@ -677,7 +777,7 @@ import { ToastService } from '../../core/services/toast.service';
                     SHA-256 Hash-Chained Audit &amp; Error Log
                   }
                 </div>
-                <p class="text-xs opacity-70 truncate">
+                <p class="text-xs opacity-70 break-words">
                   @if (chainStatus(); as st) {
                     @if (st.isValid) {
                       {{ st.totalBlocks }} block(s) verified · Latest hash: <span class="font-mono">{{ st.latestHash.slice(0, 14) }}…</span>
@@ -690,13 +790,13 @@ import { ToastService } from '../../core/services/toast.service';
                 </p>
               </div>
             </div>
-            <button type="button" class="btn btn-primary btn-sm rounded-xl" (click)="verifyAuditChain()">
+            <button type="button" class="btn btn-primary btn-sm rounded-xl shrink-0 self-start sm:self-center" (click)="verifyAuditChain()">
               ⛓ Verify Chain
             </button>
           </div>
 
           <!-- Filters -->
-          <div class="card p-3">
+          <div class="card p-3 shrink-0">
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-center">
               <input class="input input-sm lg:col-span-2" [(ngModel)]="auditSearch"
                      placeholder="Search user, IP address, path, message, ref ID..."
@@ -720,27 +820,29 @@ import { ToastService } from '../../core/services/toast.service';
           </div>
 
           <!-- Scrollable Audit & Error Logs Table -->
-          <div class="card p-4 overflow-auto max-h-[calc(100vh-19rem)] sleek-scroll">
-            <table class="table table-xs sm:table-sm align-middle">
-              <thead>
+          <div class="card p-3 sm:p-4 overflow-auto md:flex-1 md:min-h-0 max-h-[65vh] md:max-h-none sleek-scroll">
+            <table class="table table-xs w-full min-w-[680px] align-top">
+              <thead class="sticky top-0 z-10 bg-base-100/95 backdrop-blur-sm">
                 <tr>
-                  <th>Block</th>
-                  <th>Time</th>
-                  <th>Level</th>
-                  <th>Source</th>
-                  <th>User</th>
-                  <th>IP Address</th>
+                  <th class="whitespace-nowrap">Block / Hash</th>
+                  <th class="whitespace-nowrap">Time</th>
+                  <th class="whitespace-nowrap">Level / Source</th>
+                  <th class="whitespace-nowrap">User / IP</th>
                   <th>Path / Route</th>
-                  <th>Message</th>
-                  <th>Hash Chain</th>
+                  <th>Message &amp; Ref ID</th>
                 </tr>
               </thead>
               <tbody>
                 @for (log of auditLogs(); track log.id) {
                   <tr>
-                    <td class="font-mono font-bold">#{{ log.id }}</td>
-                    <td class="text-[11px] whitespace-nowrap opacity-75">{{ formatLogTime(log.timestampUtc) }}</td>
-                    <td>
+                    <td class="whitespace-nowrap" [title]="'Prev: ' + log.previousHash + ' → Hash: ' + log.entryHash">
+                      <div class="font-mono font-bold text-xs">#{{ log.id }}</div>
+                      <div class="text-[10px] font-mono opacity-60">{{ log.previousHash.slice(0, 5) }}→{{ log.entryHash.slice(0, 6) }}</div>
+                    </td>
+                    <td class="text-[11px] whitespace-nowrap opacity-80 leading-tight">
+                      {{ formatLogTime(log.timestampUtc) }}
+                    </td>
+                    <td class="whitespace-nowrap">
                       <span class="badge badge-xs font-bold border border-base-content"
                             [class.bg-error]="log.level === 'Error' || log.level === 'Security'"
                             [class.text-error-content]="log.level === 'Error' || log.level === 'Security'"
@@ -749,27 +851,28 @@ import { ToastService } from '../../core/services/toast.service';
                             [class.badge-outline]="log.level === 'Info'">
                         {{ log.level }}
                       </span>
+                      <div class="text-[10px] font-semibold opacity-70 mt-0.5">{{ log.source }}</div>
                     </td>
-                    <td class="text-xs font-semibold">{{ log.source }}</td>
-                    <td class="text-xs font-mono font-bold">&#64;{{ log.username }}</td>
-                    <td class="text-xs font-mono whitespace-nowrap">{{ log.ipAddress }}</td>
-                    <td class="text-[11px] font-mono max-w-[160px] truncate" [title]="log.method + ' ' + log.path">
-                      {{ log.method ? log.method + ' ' : '' }}{{ log.path || '—' }}
+                    <td class="whitespace-nowrap">
+                      <div class="text-xs font-mono font-bold">&#64;{{ log.username }}</div>
+                      <div class="text-[10px] font-mono opacity-65">{{ log.ipAddress }}</div>
                     </td>
-                    <td class="text-xs max-w-xs">
-                      <div class="line-clamp-2">{{ log.message }}</div>
-                      @if (log.correlationId) {
-                        <div class="text-[10px] font-mono opacity-55 truncate">Ref: {{ log.correlationId }}</div>
+                    <td class="text-[11px] font-mono break-all min-w-[140px]" [title]="(log.method ? log.method + ' ' : '') + (log.path || '')">
+                      @if (log.method) {
+                        <span class="font-bold opacity-75">{{ log.method }}</span>
                       }
+                      <div>{{ log.path || '—' }}</div>
                     </td>
-                    <td class="text-[10px] font-mono whitespace-nowrap opacity-70"
-                        [title]="'Prev: ' + log.previousHash + ' | Hash: ' + log.entryHash">
-                      {{ log.previousHash.slice(0, 6) }} → {{ log.entryHash.slice(0, 8) }}
+                    <td class="text-xs min-w-[220px] whitespace-normal break-words">
+                      <div class="font-medium leading-snug">{{ log.message }}</div>
+                      @if (log.correlationId) {
+                        <div class="text-[10px] font-mono opacity-60 break-all mt-0.5">Ref: {{ log.correlationId }}</div>
+                      }
                     </td>
                   </tr>
                 } @empty {
                   <tr>
-                    <td colspan="9" class="text-center py-8 text-sm opacity-65">
+                    <td colspan="6" class="text-center py-8 text-sm opacity-65">
                       No audit/error logs matching current filters.
                     </td>
                   </tr>
@@ -792,19 +895,43 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
   private routeSub?: Subscription;
   private socketSub?: Subscription;
 
-  readonly tab = signal<'dashboard' | 'apis' | 'roles' | 'photos' | 'safety' | 'feedback' | 'features' | 'audit'>('dashboard');
+  readonly tab = signal<'dashboard' | 'apis' | 'roles' | 'safety' | 'feedback' | 'features' | 'audit'>('dashboard');
   readonly loading = signal(false);
   readonly errorMessage = signal('');
   readonly lastUpdatedText = signal<string>('');
+  readonly showAddApiForm = signal(false);
+  readonly showDevGuide = signal(false);
+  readonly syncingApis = signal(false);
 
   private prevStats: AdminDashboardStatsDto | null = null;
+
+  newApiRule = {
+    moduleCode: '',
+    permissionCode: '',
+    controllerName: '',
+    routesSummary: '',
+    description: '',
+    websiteAllowed: true,
+    appAllowed: true,
+    adminAllowed: false,
+    grantRoles: ['Admin', 'Member'] as string[]
+  };
+
+  readonly controllerTemplate = `[Authorize]
+[Route("api/events")] // Define constant in ApiEndpoints.cs
+public sealed class EventsController(EventsService service) : EnvelopeControllerBase
+{
+    [HttpGet]
+    [RequireApiPermission("events.view")]
+    public async Task<ActionResult<ApiResponseEnvelope<IReadOnlyList<EventDto>>>> GetAll()
+        => Envelope(await service.GetAllAsync());
+}`;
 
   readonly stats = signal<AdminDashboardStatsDto | null>(null);
   readonly apiRules = signal<PortalPermissionRuleDto[]>([]);
   readonly roles = signal<RoleSummaryDto[]>([]);
   readonly selectedRoleName = signal<string>('');
   readonly users = signal<AdminUserAccessDto[]>([]);
-  readonly photos = signal<PhotoModerationItemDto[]>([]);
   readonly safetyReports = signal<SafetyReportDto[]>([]);
   readonly feedbacks = signal<FeedbackSubmissionDto[]>([]);
   readonly features = signal<FeatureFlagDto[]>([]);
@@ -821,7 +948,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.routeSub = this.route.data.subscribe((data) => {
-      const nextTab = (data['tab'] as 'dashboard' | 'apis' | 'roles' | 'photos' | 'safety' | 'feedback' | 'features' | 'audit') || 'dashboard';
+      const nextTab = (data['tab'] as 'dashboard' | 'apis' | 'roles' | 'safety' | 'feedback' | 'features' | 'audit') || 'dashboard';
       this.tab.set(nextTab);
       if (nextTab === 'audit') {
         this.loadAuditLogs();
@@ -855,9 +982,6 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     const active = this.tab();
     if (set.has('safety') && (active === 'dashboard' || active === 'safety')) {
       this.api.get<SafetyReportDto[]>(ApiEndpoints.safety.adminQueue, undefined, 'admin').subscribe((r) => r.success && r.data && this.safetyReports.set(r.data));
-    }
-    if (set.has('photos') && (active === 'dashboard' || active === 'photos')) {
-      this.api.get<PhotoModerationItemDto[]>(ApiEndpoints.admin.pendingPhotos, undefined, 'admin').subscribe((r) => r.success && r.data && this.photos.set(r.data));
     }
     if (set.has('feedback') && active === 'feedback') {
       this.api.get<FeedbackSubmissionDto[]>(ApiEndpoints.feedback.adminList, undefined, 'admin').subscribe((r) => r.success && r.data && this.feedbacks.set(r.data));
@@ -897,17 +1021,15 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     if (!prev) return;
 
     const newReports = next.pendingReports - prev.pendingReports;
-    const newPhotos = next.pendingPhotos - prev.pendingPhotos;
     const newFeedback = next.feedbackCount - prev.feedbackCount;
     const newErrors = next.recentErrorCount - prev.recentErrorCount;
 
     if (newReports > 0) this.toast.info(`+${newReports} new pending safety report${newReports > 1 ? 's' : ''}!`);
-    if (newPhotos > 0) this.toast.info(`+${newPhotos} new photo${newPhotos > 1 ? 's' : ''} waiting for review!`);
     if (newFeedback > 0) this.toast.info(`+${newFeedback} new feedback ticket${newFeedback > 1 ? 's' : ''}!`);
     if (newErrors > 0) this.toast.error(`+${newErrors} new error/security event${newErrors > 1 ? 's' : ''} logged!`);
   }
 
-  goTo(section: 'dashboard' | 'apis' | 'roles' | 'photos' | 'safety' | 'feedback' | 'features' | 'audit'): void {
+  goTo(section: 'dashboard' | 'apis' | 'roles' | 'safety' | 'feedback' | 'features' | 'audit'): void {
     this.router.navigate(section === 'dashboard' ? ['/admin'] : ['/admin', section]);
   }
 
@@ -915,7 +1037,6 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     switch (this.tab()) {
       case 'apis': return 'Portal APIs';
       case 'roles': return 'Roles & Users';
-      case 'photos': return 'Photo Moderation';
       case 'safety': return 'Safety Reports';
       case 'feedback': return 'Feedback Tickets';
       case 'features': return 'Features (Alpha / Beta / Live)';
@@ -928,7 +1049,6 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     switch (this.tab()) {
       case 'apis': return 'Permissions · Enable or disable API access across Website (:5150), App (:5152) & Admin (:5151)';
       case 'roles': return 'Permissions · Create roles, configure API matrices & assign roles to users';
-      case 'photos': return 'User Moderation · Approve or reject newly uploaded member photos';
       case 'safety': return 'User Moderation · Review and resolve member safety reports';
       case 'feedback': return 'User Moderation · Feedback and issue reports submitted by members';
       case 'features': return 'Roll out new features safely: Alpha (Admin preview) → Beta → Live';
@@ -981,7 +1101,6 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     });
 
     this.api.get<AdminUserAccessDto[]>(ApiEndpoints.admin.users, undefined, 'admin').subscribe((r) => r.success && r.data && this.users.set(r.data));
-    this.api.get<PhotoModerationItemDto[]>(ApiEndpoints.admin.pendingPhotos, undefined, 'admin').subscribe((r) => r.success && r.data && this.photos.set(r.data));
     this.api.get<SafetyReportDto[]>(ApiEndpoints.safety.adminQueue, undefined, 'admin').subscribe((r) => r.success && r.data && this.safetyReports.set(r.data));
     this.api.get<FeedbackSubmissionDto[]>(ApiEndpoints.feedback.adminList, undefined, 'admin').subscribe((r) => r.success && r.data && this.feedbacks.set(r.data));
     this.api.get<FeatureFlagDto[]>(ApiEndpoints.admin.features, undefined, 'admin').subscribe((r) => r.success && r.data && this.features.set(r.data));
@@ -1044,16 +1163,60 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     });
   }
 
-  resolveUrl(url: string): string {
-    return url.startsWith('/') ? `${environment.adminApiBaseUrl}${url}` : url;
-  }
-
   togglePortal(permissionCode: string, portal: string, isAllowed: boolean): void {
     this.api.post(ApiEndpoints.admin.portalPermission, { permissionCode, portal, isAllowed }, 'admin')
       .subscribe((r) => {
         if (r.success) { this.toast.success(r.message || 'Portal rule updated.'); this.loadAll(); }
         else this.toast.error(r.message || 'Failed.');
       });
+  }
+
+  toggleNewApiRole(roleName: string): void {
+    const exists = this.newApiRule.grantRoles.includes(roleName);
+    this.newApiRule.grantRoles = exists
+      ? this.newApiRule.grantRoles.filter((r) => r !== roleName)
+      : [...this.newApiRule.grantRoles, roleName];
+  }
+
+  createPortalApi(): void {
+    if (!this.newApiRule.permissionCode.trim() || !this.newApiRule.moduleCode.trim()) return;
+    this.api.post<PortalPermissionRuleDto>(ApiEndpoints.admin.apis, this.newApiRule, 'admin').subscribe((r) => {
+      if (r.success) {
+        this.toast.success(r.message || 'API rule added.');
+        this.newApiRule = {
+          moduleCode: '',
+          permissionCode: '',
+          controllerName: '',
+          routesSummary: '',
+          description: '',
+          websiteAllowed: true,
+          appAllowed: true,
+          adminAllowed: false,
+          grantRoles: ['Admin', 'Member']
+        };
+        this.showAddApiForm.set(false);
+        this.loadAll();
+      } else {
+        this.toast.error(r.message || 'Could not create API rule.');
+      }
+    });
+  }
+
+  syncPortalApis(): void {
+    this.syncingApis.set(true);
+    this.api.post<SyncPortalApisResultDto>(ApiEndpoints.admin.syncApis, {}, 'admin').subscribe((r) => {
+      this.syncingApis.set(false);
+      if (r.success) {
+        this.toast.success(r.message || 'Controllers synced.');
+        this.loadAll();
+      } else {
+        this.toast.error(r.message || 'Could not sync controllers.');
+      }
+    });
+  }
+
+  copyControllerTemplate(): void {
+    navigator.clipboard?.writeText(this.controllerTemplate).then(() => this.toast.info('Controller template copied.'));
   }
 
   toggleRolePermission(roleName: string, permissionCode: string, isGranted: boolean): void {
@@ -1083,13 +1246,6 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
         if (r.success) { this.toast.success('Role updated.'); this.loadAll(); }
         else this.toast.error(r.message || 'Failed.');
       });
-  }
-
-  moderatePhoto(token: string, approve: boolean): void {
-    const url = approve ? ApiEndpoints.admin.approvePhoto(token) : ApiEndpoints.admin.rejectPhoto(token);
-    this.api.post(url, {}, 'admin').subscribe((r) => {
-      if (r.success) { this.toast.success(approve ? 'Approved' : 'Rejected'); this.loadAll(); }
-    });
   }
 
   resolveSafety(token: string, status: string): void {
