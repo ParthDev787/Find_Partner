@@ -18,6 +18,7 @@ public static class DbSeeder
     public static readonly string[] DefaultModeratorPermissions =
     [
         .. DefaultMemberPermissions,
+        "admin.dashboard",
         "safety.moderate",
         "feedback.moderate"
     ];
@@ -32,13 +33,17 @@ public static class DbSeeder
         FinalDatingDbContext db,
         UserManager<AppUser> userManager,
         RoleManager<AppRole> roleManager,
-        ModuleRegistry registry)
+        ModuleRegistry registry,
+        bool seedDemoUsers = true,
+        string? adminPasswordOverride = null,
+        string? demoPasswordOverride = null)
     {
         await SeedRolesAsync(roleManager);
         await SeedPermissionsAsync(db, registry);
         await SeedSubscriptionPlansAsync(db);
         await SeedFeatureFlagsAsync(db);
-        await SeedUsersAndSocialGraphAsync(db, userManager);
+        if (seedDemoUsers)
+            await SeedUsersAndSocialGraphAsync(db, userManager, adminPasswordOverride, demoPasswordOverride);
     }
 
     private static async Task SeedFeatureFlagsAsync(FinalDatingDbContext db)
@@ -183,12 +188,19 @@ public static class DbSeeder
         await db.SaveChangesAsync();
     }
 
-    private static async Task SeedUsersAndSocialGraphAsync(FinalDatingDbContext db, UserManager<AppUser> userManager)
+    private static async Task SeedUsersAndSocialGraphAsync(
+        FinalDatingDbContext db,
+        UserManager<AppUser> userManager,
+        string? adminPasswordOverride = null,
+        string? demoPasswordOverride = null)
     {
         if (await db.Users.AnyAsync()) return;
 
+        var demoPassword = string.IsNullOrWhiteSpace(demoPasswordOverride) ? "Demo@123" : demoPasswordOverride;
+        var adminPassword = string.IsNullOrWhiteSpace(adminPasswordOverride) ? "Admin@123" : adminPasswordOverride;
+
         var alex = await CreateUserAsync(userManager, db,
-            "alex", "alex@finaldating.local", "Demo@123", "Alex Rivera", ["Member"],
+            "alex", "alex@finaldating.local", demoPassword, "Alex Rivera", ["Member"],
             27, "Male", "Female", "Long-term relationship", "Mumbai", "Product Designer",
             "Coffee lover, weekend hiker, and design geek looking for genuine connections.",
             ["Travel", "Coffee", "Hiking", "Photography", "Music"],
@@ -196,7 +208,7 @@ public static class DbSeeder
             19.0760, 72.8777, isVerified: true, planCode: "GOLD");
 
         await CreateUserAsync(userManager, db,
-            "admin", "admin@finaldating.local", "Admin@123", "Platform Admin", ["Admin", "Moderator"],
+            "admin", "admin@finaldating.local", adminPassword, "Platform Admin", ["Admin", "Moderator"],
             31, "Other", "Everyone", "Platform Administration", "Mumbai", "Trust & Safety Lead",
             "Platform administrator overseeing safety, moderation, and role access.",
             ["Safety", "Community"],
@@ -204,7 +216,7 @@ public static class DbSeeder
             19.0760, 72.8777, isVerified: true, planCode: "GOLD");
 
         var maya = await CreateUserAsync(userManager, db,
-            "maya_sharma", "maya@finaldating.local", "Demo@123", "Maya Sharma", ["Member"],
+            "maya_sharma", "maya@finaldating.local", demoPassword, "Maya Sharma", ["Member"],
             25, "Female", "Male", "Long-term relationship", "Mumbai", "UX Researcher",
             "Sunset chaser, indie playlists, and always down for filter coffee & street food.",
             ["Coffee", "Music", "Art", "Travel", "Books"],
@@ -212,7 +224,7 @@ public static class DbSeeder
             19.0896, 72.8656, isVerified: true);
 
         await CreateUserAsync(userManager, db,
-            "priya_nair", "priya@finaldating.local", "Demo@123", "Priya Nair", ["Member"],
+            "priya_nair", "priya@finaldating.local", demoPassword, "Priya Nair", ["Member"],
             26, "Female", "Male", "Serious dating", "Navi Mumbai", "Architect",
             "Sketching cafes, marathon training, and adopting every stray dog I meet.",
             ["Fitness", "Art", "Pets", "Photography", "Cooking"],
@@ -220,7 +232,7 @@ public static class DbSeeder
             19.0330, 73.0297, isVerified: true);
 
         var zara = await CreateUserAsync(userManager, db,
-            "zara_khan", "zara@finaldating.local", "Demo@123", "Zara Khan", ["Member"],
+            "zara_khan", "zara@finaldating.local", demoPassword, "Zara Khan", ["Member"],
             24, "Female", "Everyone", "Casual & fun", "Pune", "Data Scientist",
             "Board games, late-night ramen, and spontaneous road trips.",
             ["Gaming", "Foodie", "Travel", "Hiking", "Tech"],
@@ -228,7 +240,7 @@ public static class DbSeeder
             18.5204, 73.8567, isVerified: false);
 
         await CreateUserAsync(userManager, db,
-            "kabir_mehta", "kabir@finaldating.local", "Demo@123", "Kabir Mehta", ["Member"],
+            "kabir_mehta", "kabir@finaldating.local", demoPassword, "Kabir Mehta", ["Member"],
             28, "Male", "Female", "Meaningful connection", "Mumbai", "Software Architect",
             "Marathon runner, jazz vinyl collector, and weekend sourdough baker.",
             ["Music", "Cooking", "Fitness", "Coffee", "Tech"],

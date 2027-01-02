@@ -38,12 +38,18 @@ public sealed class FeedbackService(
     public async Task<ApiResult<FeedbackSubmissionDto>> SubmitAsync(SubmitFeedbackForm form, string? clientIp)
     {
         var session = await GetSessionAsync();
-        var username = session?.Username ?? (string.IsNullOrWhiteSpace(form.Username) ? "Anonymous" : form.Username.Trim());
+        // Never allow unauthenticated callers to spoof an existing user's username in the admin inbox.
+        var username = session?.Username ?? "Anonymous";
 
         if (string.IsNullOrWhiteSpace(form.Description))
             return ApiResult<FeedbackSubmissionDto>.Fail("ValidationError", "Description is required.");
 
-        var validationErr = ValidateAttachments(form.Images, form.Video);
+        if (form.Description.Trim().Length > 2000)
+            return ApiResult<FeedbackSubmissionDto>.Fail("ValidationError", "Description must be 2000 characters or fewer.");
+
+        var safeCategory = LogSanitizer.CleanText(string.IsNullOrWhiteSpace(form.Category) ? "Bug" : form.Category, 40);
+
+        var (validationErr, validatedImages, validatedVideo) = await ValidateAttachmentsAsync(form.Images, form.Video);
         if (validationErr is not null)
             return ApiResult<FeedbackSubmissionDto>.Fail("InvalidAttachment", validationErr);
 
@@ -51,18 +57,18 @@ public sealed class FeedbackService(
         var reportDir = Path.Combine(env.ContentRootPath, "Reports", reportCode);
         Directory.CreateDirectory(reportDir);
 
-        var attachments = await SaveAttachmentsLocallyAsync(reportDir, reportCode, username, form, clientIp);
+        var attachments = await SaveAttachmentsLocallyAsync(reportDir, reportCode, username, safeCategory, form.Description.Trim(), validatedImages, validatedVideo, clientIp);
 
         var entity = new IssueReport
         {
             ReportCode = reportCode,
             UserId = session?.UserId,
             Username = username,
-            Category = string.IsNullOrWhiteSpace(form.Category) ? "Bug" : form.Category.Trim(),
+            Category = safeCategory,
             Description = form.Description.Trim(),
-            ClientIp = clientIp,
-            ImageCount = form.Images?.Count ?? 0,
-            HasVideo = form.Video is not null,
+            ClientIp = LogSanitizer.CleanText(clientIp, 64),
+            ImageCount = validatedImages.Count,
+            HasVideo = validatedVideo is not null,
             AttachmentNames = string.Join("; ", attachments.Select(a => a.Name)),
             Status = "SavedLocally"
         };
@@ -108,74 +114,100 @@ public sealed class FeedbackService(
         return ApiResult<IReadOnlyList<FeedbackSubmissionDto>>.Ok(rows.Select(ToDto).ToList());
     }
 
-    private static string? ValidateAttachments(List<IFormFile>? images, IFormFile? video)
+    private static async Task<(string? Error, List<(IFormFile File, string SafeExt, string SafeContentType)> Images, (IFormFile File, string SafeExt, string SafeContentType)? Video)>
+        ValidateAttachmentsAsync(List<IFormFile>? images, IFormFile? video)
     {
+        var validImages = new List<(IFormFile File, string SafeExt, string SafeContentType)>();
         if (images is { Count: > 0 })
         {
             if (images.Count > ParameterPolicies.MaxFeedbackImages)
-                return $"Maximum of {ParameterPolicies.MaxFeedbackImages} images allowed.";
+                return ($"Maximum of {ParameterPolicies.MaxFeedbackImages} images allowed.", validImages, null);
 
             foreach (var img in images)
             {
-                if (img.Length > ParameterPolicies.MaxFeedbackImageBytes)
-                    return $"Image '{img.FileName}' exceeds 200 KB.";
-                if (!img.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-                    return $"File '{img.FileName}' is not a valid image.";
+                if (img.Length == 0 || img.Length > ParameterPolicies.MaxFeedbackImageBytes)
+                    return ($"Image '{LogSanitizer.CleanText(img.FileName, 60)}' must be between 1 byte and 200 KB.", validImages, null);
+
+                byte[] header = new byte[12];
+                int read;
+                await using (var peek = img.OpenReadStream())
+                {
+                    read = await peek.ReadAsync(header.AsMemory(0, header.Length));
+                }
+
+                var (ok, safeExt, safeContentType, err) = FileSignatureValidator.ValidateImage(img.FileName, img.ContentType, header.AsSpan(0, read));
+                if (!ok)
+                    return (err ?? "Invalid image file.", validImages, null);
+
+                validImages.Add((img, safeExt, safeContentType));
             }
         }
 
+        (IFormFile File, string SafeExt, string SafeContentType)? validVideo = null;
         if (video is not null)
         {
-            if (video.Length > ParameterPolicies.MaxFeedbackVideoBytes)
-                return $"Video '{video.FileName}' exceeds 25 MB.";
-            if (!video.ContentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
-                return $"File '{video.FileName}' is not a valid video.";
+            if (video.Length == 0 || video.Length > ParameterPolicies.MaxFeedbackVideoBytes)
+                return ($"Video '{LogSanitizer.CleanText(video.FileName, 60)}' must be between 1 byte and 25 MB.", validImages, null);
+
+            byte[] header = new byte[12];
+            int read;
+            await using (var peek = video.OpenReadStream())
+            {
+                read = await peek.ReadAsync(header.AsMemory(0, header.Length));
+            }
+
+            var (ok, safeExt, safeContentType, err) = FileSignatureValidator.ValidateVideo(video.FileName, video.ContentType, header.AsSpan(0, read));
+            if (!ok)
+                return (err ?? "Invalid video file.", validImages, null);
+
+            validVideo = (video, safeExt, safeContentType);
         }
 
-        return null;
+        return (null, validImages, validVideo);
     }
 
     private static async Task<List<(string Name, byte[] Data, string ContentType)>> SaveAttachmentsLocallyAsync(
         string reportDir,
         string reportCode,
         string username,
-        SubmitFeedbackForm form,
+        string category,
+        string description,
+        IReadOnlyList<(IFormFile File, string SafeExt, string SafeContentType)> images,
+        (IFormFile File, string SafeExt, string SafeContentType)? video,
         string? clientIp)
     {
         var meta = JsonSerializer.Serialize(new
         {
             reportCode,
             username,
-            form.Category,
-            form.Description,
+            category,
+            description,
             clientIp,
             timestampUtc = DateTime.UtcNow
         }, new JsonSerializerOptions { WriteIndented = true });
         await File.WriteAllTextAsync(Path.Combine(reportDir, "report.json"), meta, Encoding.UTF8);
 
         var result = new List<(string Name, byte[] Data, string ContentType)>();
-        if (form.Images is not null)
+        for (var i = 0; i < images.Count; i++)
         {
-            for (var i = 0; i < form.Images.Count; i++)
-            {
-                var img = form.Images[i];
-                using var ms = new MemoryStream();
-                await img.CopyToAsync(ms);
-                var bytes = ms.ToArray();
-                var safeName = $"img_{i + 1}_{Path.GetFileName(img.FileName)}";
-                await File.WriteAllBytesAsync(Path.Combine(reportDir, safeName), bytes);
-                result.Add((safeName, bytes, img.ContentType));
-            }
+            var (img, safeExt, safeContentType) = images[i];
+            using var ms = new MemoryStream();
+            await img.CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            var safeName = $"img_{i + 1}_{Guid.NewGuid():N}{safeExt}";
+            await File.WriteAllBytesAsync(Path.Combine(reportDir, safeName), bytes);
+            result.Add((safeName, bytes, safeContentType));
         }
 
-        if (form.Video is not null)
+        if (video is not null)
         {
+            var (vid, safeExt, safeContentType) = video.Value;
             using var ms = new MemoryStream();
-            await form.Video.CopyToAsync(ms);
+            await vid.CopyToAsync(ms);
             var bytes = ms.ToArray();
-            var safeName = $"video_{Path.GetFileName(form.Video.FileName)}";
+            var safeName = $"video_{Guid.NewGuid():N}{safeExt}";
             await File.WriteAllBytesAsync(Path.Combine(reportDir, safeName), bytes);
-            result.Add((safeName, bytes, form.Video.ContentType));
+            result.Add((safeName, bytes, safeContentType));
         }
 
         return result;

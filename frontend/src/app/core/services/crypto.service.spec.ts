@@ -61,6 +61,8 @@ describe('CryptoService E2EE', () => {
 
     expect(decrypted.text).toBe('Secret E2EE Hello');
     expect(decrypted.verificationStatus).toBe('verified');
+    expect(localStorage.getItem('sparkmatch_e2ee_cache_alice')).toBeNull();
+    expect(localStorage.getItem('sparkmatch_e2ee_cache_bob')).toBeNull();
 
     const tampered = await bob.unlockMessage({
       id: 'm2',

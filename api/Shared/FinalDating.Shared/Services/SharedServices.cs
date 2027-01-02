@@ -34,6 +34,9 @@ public abstract class FeatureServiceBase(ITokenStore tokenStore, IConfiguration?
     protected string EncryptToken(Guid guid) =>
         UrlTokenProtector.EncryptGuid(guid, config?["UrlToken:Secret"]);
 
+    protected string DeriveHandle(Guid guid) =>
+        UrlTokenProtector.DerivePublicHandle(guid, config?["UrlToken:Secret"]);
+
     protected static ApiResult<T> NoSession<T>() =>
         ApiResult<T>.Fail("NoSession", "Session expired or invalid. Please sign in again.");
 
@@ -68,6 +71,14 @@ public sealed class HttpContextTokenStore(
         var user = await userManager.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
         if (user is null) return null;
 
+        // Validate SecurityStamp so logging out immediately invalidates previously issued JWTs.
+        var tokenStamp = principal.FindFirst(JwtDefaults.SecurityStampClaim)?.Value;
+        if (!string.IsNullOrEmpty(tokenStamp) &&
+            !string.Equals(tokenStamp, user.SecurityStamp, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
         var roles = await userManager.GetRolesAsync(user);
         var perms = await ((ApiAccessControlService)accessControl).GetEffectivePermissionsAsync(userId, roles);
         return new UserSession(user.Id, user.PublicGuid, user.UserName ?? string.Empty, user.FullName, roles.ToList(), perms);
@@ -85,7 +96,8 @@ public sealed class ApiAccessControlService(
         var rule = await db.PortalPermissionRules.AsNoTracking()
             .FirstOrDefaultAsync(r => r.PermissionCode == permissionCode);
 
-        if (rule is null) return true;
+        // Fail closed: unknown or unsynced permission codes must be explicitly registered before allowing access.
+        if (rule is null) return false;
 
         return portal switch
         {
@@ -152,6 +164,19 @@ public sealed class MediaStorageService(IConfiguration config, IHostEnvironment 
         if (file.Length > ParameterPolicies.MaxProfilePhotoBytes)
             return (string.Empty, null, "Photo exceeds the 5 MB upload limit.");
 
+        // Validate file extension, Content-Type, AND real binary magic-byte signature before storing.
+        byte[] header = new byte[12];
+        int bytesRead;
+        await using (var peek = file.OpenReadStream())
+        {
+            bytesRead = await peek.ReadAsync(header.AsMemory(0, header.Length));
+        }
+
+        var (valid, safeExt, _, validationError) = FileSignatureValidator.ValidateImage(
+            file.FileName, file.ContentType, header.AsSpan(0, bytesRead));
+        if (!valid)
+            return (string.Empty, null, validationError ?? "Invalid image file.");
+
         var cloudName = config["CloudinarySettings:CloudName"];
         var apiKey = config["CloudinarySettings:ApiKey"];
         var apiSecret = config["CloudinarySettings:ApiSecret"];
@@ -165,7 +190,7 @@ public sealed class MediaStorageService(IConfiguration config, IHostEnvironment 
             await using var stream = file.OpenReadStream();
             var uploadParams = new ImageUploadParams
             {
-                File = new FileDescription(file.FileName, stream),
+                File = new FileDescription($"photo{safeExt}", stream),
                 Transformation = new Transformation().Height(700).Width(700).Crop("fill").Gravity("face"),
                 Folder = "final-dating-app"
             };
@@ -179,9 +204,7 @@ public sealed class MediaStorageService(IConfiguration config, IHostEnvironment 
         // Zero-config shared local storage fallback across Website/Admin/App portals
         var uploadsRoot = GetSharedUploadsRoot(env);
         Directory.CreateDirectory(uploadsRoot);
-        var ext = Path.GetExtension(file.FileName);
-        if (string.IsNullOrWhiteSpace(ext)) ext = ".jpg";
-        var fileName = $"{Guid.NewGuid():N}{ext}";
+        var fileName = $"{Guid.NewGuid():N}{safeExt}";
         var fullPath = Path.Combine(uploadsRoot, fileName);
 
         await using var fs = File.Create(fullPath);
@@ -198,7 +221,8 @@ public sealed class MediaStorageService(IConfiguration config, IHostEnvironment 
 
         if (publicId.StartsWith("local:", StringComparison.Ordinal))
         {
-            var name = publicId["local:".Length..];
+            var name = Path.GetFileName(publicId["local:".Length..]);
+            if (string.IsNullOrWhiteSpace(name)) return;
             var path = Path.Combine(GetSharedUploadsRoot(env), name);
             if (File.Exists(path)) File.Delete(path);
             return;

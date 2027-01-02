@@ -4,7 +4,6 @@ import { NavigationEnd, Router } from '@angular/router';
 import { filter } from 'rxjs';
 import { ApiEndpoints } from '../../core/api-client/api-endpoints';
 import { PortalApiService } from '../../core/api-client/portal-api.service';
-import { AuthStore } from '../../core/auth/auth.store';
 import { FeedbackSubmissionDto } from '../../core/models/api.models';
 import { ToastService } from '../../core/services/toast.service';
 
@@ -93,7 +92,6 @@ import { ToastService } from '../../core/services/toast.service';
 })
 export class ReportModalComponent {
   private readonly api = inject(PortalApiService);
-  private readonly auth = inject(AuthStore);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
 
@@ -151,7 +149,6 @@ export class ReportModalComponent {
     }
 
     const fd = new FormData();
-    fd.append('username', this.auth.username() || 'Anonymous');
     fd.append('category', this.category);
     fd.append('description', this.description.trim());
     for (const img of this.images) fd.append('images', img);

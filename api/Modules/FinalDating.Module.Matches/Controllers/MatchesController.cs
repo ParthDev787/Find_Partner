@@ -5,6 +5,7 @@ using FinalDating.Module.Matches.Services;
 using FinalDating.Shared.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace FinalDating.Module.Matches.Controllers;
 
@@ -13,6 +14,7 @@ namespace FinalDating.Module.Matches.Controllers;
 public sealed class MatchesController(MatchService service) : EnvelopeControllerBase
 {
     [HttpPost("swipe")]
+    [EnableRateLimiting("SwipeLimiter")]
     [RequireApiPermission("matches.swipe")]
     public async Task<ActionResult<ApiResponseEnvelope<SwipeResultDto>>> Swipe([FromBody] SwipeRequest request) =>
         Envelope(await service.SwipeAsync(request));

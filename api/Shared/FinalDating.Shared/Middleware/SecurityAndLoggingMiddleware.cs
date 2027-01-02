@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using FinalDating.Core.ApiClient;
 using FinalDating.Core.Auth;
+using FinalDating.Core.Common;
 using FinalDating.Core.Extensions;
 using FinalDating.Core.Modules;
 using FinalDating.Shared.Services;
@@ -84,8 +85,11 @@ public sealed class RequestLoggingMiddleware(RequestDelegate next, ILogger<Reque
         using (LogContext.PushProperty("CorrelationId", correlationId))
         {
             var sw = Stopwatch.StartNew();
+            var safeQuery = context.Request.Path.StartsWithSegments("/hubs")
+                ? string.Empty
+                : LogSanitizer.RedactQueryString(context.Request.QueryString.Value);
             logger.LogInformation("REQ {Method} {Path}{Query}",
-                context.Request.Method, context.Request.Path, context.Request.QueryString);
+                context.Request.Method, LogSanitizer.CleanText(context.Request.Path.Value, 250), safeQuery);
 
             await next(context);
 
@@ -103,7 +107,8 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next)
         context.Response.Headers.TryAdd("X-Frame-Options", "DENY");
         context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
         context.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
-        context.Response.Headers.TryAdd("Content-Security-Policy", "frame-ancestors 'none';");
+        context.Response.Headers.TryAdd("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+        context.Response.Headers.TryAdd("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none';");
         await next(context);
     }
 }
@@ -150,12 +155,13 @@ public sealed class PortalSecurityMiddleware(RequestDelegate next, AuditChainSer
             var portalHeader = context.Request.Headers[PortalHeaderName].ToString();
             if (!portalHeader.Equals(accessControl.CurrentPortal.ToString(), StringComparison.OrdinalIgnoreCase))
             {
+                var safePortalHeader = LogSanitizer.CleanText(portalHeader, 40);
                 await auditChain.AppendAsync(
                     "Security", accessControl.CurrentPortal.ToString(), "InvalidPortalHeader",
                     context.User.Identity?.Name ?? "anonymous", AuditChainService.GetClientIp(context),
                     context.Request.Method, path, (int)HttpStatusCode.Forbidden,
                     context.Response.Headers["X-Correlation-Id"].FirstOrDefault(),
-                    $"Missing or invalid {PortalHeaderName} header ('{portalHeader}').");
+                    $"Missing or invalid {PortalHeaderName} header ('{safePortalHeader}').");
 
                 await MiddlewareJsonHelper.WriteErrorAsync(
                     context,
@@ -197,8 +203,7 @@ public sealed class PortalApiAccessMiddleware(RequestDelegate next, AuditChainSe
                     return;
                 }
 
-                if (context.User.Identity?.IsAuthenticated == true &&
-                    accessControl.CurrentPortal != PortalType.Admin)
+                if (context.User.Identity?.IsAuthenticated == true)
                 {
                     var userId = context.User.GetUserId();
                     if (userId > 0 && !await accessControl.IsUserAllowedAsync(userId, req.PermissionCode))

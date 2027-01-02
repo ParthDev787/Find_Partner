@@ -245,11 +245,20 @@ public sealed class AdminAccessService(
 
     public async Task<ApiResult<bool>> UpdateUserPermissionAsync(UpdateUserPermissionRequest request)
     {
+        var session = await GetSessionAsync();
         if (!TryDecryptToken(request.EncryptedUserId, out var userGuid))
             return InvalidToken<bool>();
 
         var user = await userManager.Users.AsNoTracking().FirstOrDefaultAsync(u => u.PublicGuid == userGuid);
         if (user is null) return ApiResult<bool>.Fail("UserNotFound", "User not found.");
+
+        if (session is not null &&
+            user.Id == session.UserId &&
+            !request.IsGranted &&
+            string.Equals(request.PermissionCode, "admin.permissions", StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiResult<bool>.Fail("SelfLockoutPrevented", "You cannot revoke 'admin.permissions' from your own account.");
+        }
 
         var ov = await db.UserPermissionOverrides.FirstOrDefaultAsync(
             o => o.UserId == user.Id && o.PermissionCode == request.PermissionCode);

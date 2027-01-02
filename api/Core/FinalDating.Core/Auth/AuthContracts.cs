@@ -15,7 +15,28 @@ public static class JwtDefaults
 {
     public const string DefaultIssuer = "FinalDating.Api";
     public const string DefaultAudience = "FinalDating.Client";
-    public const string DefaultSigningKey = "FinalDating_SuperSecure_JWT_Signing_Key_2026_ChangeInProd!";
+    public const string SecurityStampClaim = "sst";
+    public const string PortalClaim = "portal";
+    public const int MinimumSigningKeyLength = 32;
+
+    public static string RequireStrongSecret(string? value, string settingName)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Trim().Length < MinimumSigningKeyLength)
+        {
+            throw new InvalidOperationException(
+                $"Missing or weak configuration '{settingName}'. Provide a cryptographically random secret of at least {MinimumSigningKeyLength} characters via environment variables or appsettings.Development.json.");
+        }
+
+        if (value.Contains("ChangeInProd", StringComparison.OrdinalIgnoreCase) ||
+            value.StartsWith("FinalDating_SuperSecure_", StringComparison.OrdinalIgnoreCase) ||
+            value.StartsWith("FinalDating_UrlToken_", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Insecure placeholder detected in '{settingName}'. Replace it with a unique random secret.");
+        }
+
+        return value;
+    }
 }
 
 public sealed record UserSession(

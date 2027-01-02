@@ -8,6 +8,7 @@ import { AuthResponseDto, UsernameAvailabilityDto } from '../../core/models/api.
 import { CryptoService } from '../../core/services/crypto.service';
 import { RealtimeService } from '../../core/services/realtime.service';
 import { ThemeService } from '../../core/services/theme.service';
+import { environment } from '../../../environments/environment';
 import { ToastService } from '../../core/services/toast.service';
 
 @Component({
@@ -58,15 +59,19 @@ import { ToastService } from '../../core/services/toast.service';
                 </button>
               </form>
 
-              <div class="divider text-xs opacity-60">Quick Demo Accounts</div>
-              <div class="grid grid-cols-2 gap-2">
-                <button type="button" class="btn btn-outline btn-xs rounded-lg" (click)="fillDemo('alex', 'Demo@123')">
-                  Alex (&#64;alex)
-                </button>
-                <button type="button" class="btn btn-outline btn-secondary btn-xs rounded-lg" (click)="fillDemo('admin', 'Admin@123')">
-                  Admin (admin)
-                </button>
-              </div>
+              @if (showDemoButtons) {
+                <div class="divider text-xs opacity-60">Quick Demo Accounts</div>
+                <div class="grid grid-cols-2 gap-2">
+                  @for (demo of demoAccounts; track demo.username) {
+                    <button type="button"
+                            class="btn btn-outline btn-xs rounded-lg"
+                            [class.btn-secondary]="demo.secondary"
+                            (click)="fillDemo(demo.username, demo.password)">
+                      {{ demo.label }}
+                    </button>
+                  }
+                </div>
+              }
             } @else {
               <form class="space-y-2.5" (ngSubmit)="submitRegister()">
                 <div>
@@ -124,6 +129,8 @@ export class AuthPageComponent implements OnInit {
   readonly loading = signal(false);
   readonly usernameStatus = signal('');
   readonly usernameAvailable = signal(false);
+  readonly showDemoButtons = environment.enableDemoQuickLogin && environment.demoAccounts.length > 0;
+  readonly demoAccounts = environment.demoAccounts;
 
   loginForm = { username: '', password: '' };
   regForm = {
@@ -195,7 +202,7 @@ export class AuthPageComponent implements OnInit {
     }
     this.authStore.setSession(res.data);
     this.theme.applyUserTheme(res.data.username);
-    this.crypto.initializeIdentity(res.data.username);
+    this.crypto.initializeIdentity(res.data.publicHandle || res.data.username);
     this.realtime.connect();
     this.router.navigateByUrl(this.authStore.isModerator() ? '/admin' : '/discover');
   }

@@ -1,19 +1,23 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace FinalDating.Core.DTOs;
 
-public sealed record LoginRequest(string Username, string Password);
+public sealed record LoginRequest(
+    [property: MaxLength(64)] string Username,
+    [property: MaxLength(128)] string Password);
 
 public sealed record RegisterRequest(
-    string Username,
-    string? Email,
-    string FullName,
-    string Password,
+    [property: MaxLength(30)] string Username,
+    [property: MaxLength(120)] string? Email,
+    [property: MaxLength(80)] string FullName,
+    [property: MaxLength(128)] string Password,
     int Age,
-    string Gender,
-    string InterestedIn = "Everyone",
-    string City = "Mumbai",
-    string Country = "India");
+    [property: MaxLength(30)] string Gender,
+    [property: MaxLength(30)] string InterestedIn = "Everyone",
+    [property: MaxLength(80)] string City = "Mumbai",
+    [property: MaxLength(80)] string Country = "India");
 
-public sealed record RefreshTokenRequest(string? RefreshToken = null);
+public sealed record RefreshTokenRequest([property: MaxLength(256)] string? RefreshToken = null);
 
 public sealed record UsernameAvailabilityDto(string Username, bool IsAvailable, string Message);
 
@@ -27,7 +31,8 @@ public sealed record AuthResponseDto(
     string? AvatarUrl,
     IReadOnlyList<string> Roles,
     IReadOnlyList<string> Permissions,
-    DateTime ExpiresAtUtc);
+    DateTime ExpiresAtUtc,
+    string PublicHandle = "");
 
 public sealed record UserProfileDto(
     string EncryptedUserId,
@@ -61,17 +66,17 @@ public sealed record ProfilePhotoDto(
     DateTime UploadedAtUtc);
 
 public sealed record UpdateProfileRequest(
-    string FullName,
+    [property: MaxLength(80)] string FullName,
     int Age,
-    string Gender,
-    string InterestedIn,
-    string LookingFor,
-    string Bio,
-    string City,
-    string Country,
-    string Occupation,
-    IReadOnlyList<string> Interests,
-    string? Email = null,
+    [property: MaxLength(30)] string Gender,
+    [property: MaxLength(30)] string InterestedIn,
+    [property: MaxLength(120)] string LookingFor,
+    [property: MaxLength(1000)] string Bio,
+    [property: MaxLength(80)] string City,
+    [property: MaxLength(80)] string Country,
+    [property: MaxLength(80)] string Occupation,
+    [property: MaxLength(25)] IReadOnlyList<string> Interests,
+    [property: MaxLength(120)] string? Email = null,
     bool ShowEmailToOthers = false);
 
 public sealed record DiscoveryFilterDto(
@@ -111,7 +116,9 @@ public sealed record DiscoveryCardDto(
     int CompatibilityScore,
     string Country = "");
 
-public sealed record SwipeRequest(string TargetUserToken, string Action);
+public sealed record SwipeRequest(
+    [property: MaxLength(256)] string TargetUserToken,
+    [property: MaxLength(20)] string Action);
 
 public sealed record SwipeResultDto(
     bool IsMatch,
@@ -154,7 +161,7 @@ public sealed record MatchNotificationDto(
     bool IsRead,
     DateTime CreatedAtUtc);
 
-public sealed record PublicKeyUploadRequest(string PublicKeyJwk);
+public sealed record PublicKeyUploadRequest([property: MaxLength(4096)] string PublicKeyJwk);
 
 public sealed record UserPublicKeyDto(string EncryptedUserId, string Username, string PublicKeyJwk, DateTime UpdatedAtUtc);
 
@@ -189,12 +196,12 @@ public sealed record ChatMessageDto(
     DateTime SentAtUtc);
 
 public sealed record SendMessageRequest(
-    string Body,
+    [property: MaxLength(2000)] string Body,
     bool IsEncrypted = false,
-    string? Ciphertext = null,
-    string? Iv = null,
-    string? Mac = null,
-    string? EphemeralPublicKey = null,
+    [property: MaxLength(8000)] string? Ciphertext = null,
+    [property: MaxLength(128)] string? Iv = null,
+    [property: MaxLength(256)] string? Mac = null,
+    [property: MaxLength(1024)] string? EphemeralPublicKey = null,
     int Sequence = 0);
 
 public sealed record SubscriptionPlanDto(
@@ -219,11 +226,17 @@ public sealed record UserSubscriptionDto(
     DateTime? ExpiresAtUtc,
     int MaxPhotos = 1);
 
-public sealed record SubscribeRequest(string PlanCode);
+public sealed record SubscribeRequest([property: MaxLength(20)] string PlanCode);
 
-public sealed record CreateSafetyReportRequest(string ReportedUserToken, string Category, string Reason, string? Details = null);
+public sealed record CreateSafetyReportRequest(
+    [property: MaxLength(256)] string ReportedUserToken,
+    [property: MaxLength(60)] string Category,
+    [property: MaxLength(200)] string Reason,
+    [property: MaxLength(1000)] string? Details = null);
 
-public sealed record ResolveSafetyReportRequest(string Status, string? ModeratorNotes = null);
+public sealed record ResolveSafetyReportRequest(
+    [property: MaxLength(20)] string Status,
+    [property: MaxLength(1000)] string? ModeratorNotes = null);
 
 public sealed record SafetyReportDto(
     string EncryptedReportId,
@@ -237,7 +250,9 @@ public sealed record SafetyReportDto(
     string? ModeratorNotes,
     DateTime CreatedAtUtc);
 
-public sealed record BlockUserRequest(string TargetUserToken, string? Reason = null);
+public sealed record BlockUserRequest(
+    [property: MaxLength(256)] string TargetUserToken,
+    [property: MaxLength(300)] string? Reason = null);
 
 public sealed record BlockedUserDto(
     string EncryptedUserId,
@@ -258,7 +273,11 @@ public sealed record FeedbackSubmissionDto(
     string Status,
     DateTime CreatedAtUtc);
 
-public sealed record FrontendLogRequest(string Level, string Message, string? CorrelationId, string? Url);
+public sealed record FrontendLogRequest(
+    [property: MaxLength(20)] string Level,
+    [property: MaxLength(1000)] string Message,
+    [property: MaxLength(100)] string? CorrelationId,
+    [property: MaxLength(500)] string? Url);
 
 public sealed record PortalPermissionRuleDto(
     string PermissionCode,
@@ -271,11 +290,11 @@ public sealed record PortalPermissionRuleDto(
     string RoutesSummary = "");
 
 public sealed record CreatePortalApiRuleRequest(
-    string PermissionCode,
-    string ModuleCode,
-    string ControllerName,
-    string RoutesSummary,
-    string Description,
+    [property: MaxLength(80)] string PermissionCode,
+    [property: MaxLength(40)] string ModuleCode,
+    [property: MaxLength(120)] string ControllerName,
+    [property: MaxLength(500)] string RoutesSummary,
+    [property: MaxLength(400)] string Description,
     bool WebsiteAllowed = true,
     bool AppAllowed = true,
     bool AdminAllowed = false,
@@ -290,7 +309,9 @@ public sealed record UpdatePortalPermissionRequest(string PermissionCode, string
 
 public sealed record RoleSummaryDto(string RoleName, IReadOnlyList<string> Permissions);
 
-public sealed record CreateRoleRequest(string RoleName, IReadOnlyList<string>? Permissions = null);
+public sealed record CreateRoleRequest(
+    [property: MaxLength(50)] string RoleName,
+    IReadOnlyList<string>? Permissions = null);
 
 public sealed record UpdateRolePermissionRequest(string RoleName, string PermissionCode, bool IsGranted);
 
@@ -316,12 +337,12 @@ public sealed record FeatureFlagDto(
     DateTime UpdatedAtUtc);
 
 public sealed record CreateFeatureFlagRequest(
-    string Key,
-    string Name,
-    string Description,
-    string Stage = "Alpha");
+    [property: MaxLength(60)] string Key,
+    [property: MaxLength(100)] string Name,
+    [property: MaxLength(400)] string Description,
+    [property: MaxLength(20)] string Stage = "Alpha");
 
-public sealed record UpdateFeatureFlagStageRequest(string Stage);
+public sealed record UpdateFeatureFlagStageRequest([property: MaxLength(20)] string Stage);
 
 public sealed record AuditLogDto(
     long Id,

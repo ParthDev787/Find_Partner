@@ -14,6 +14,7 @@ public sealed class AdminAccessController(AdminAccessService service) : Envelope
 {
     [Authorize(Policy = ApiPolicies.ModeratorOrAdmin)]
     [HttpGet("dashboard")]
+    [RequireApiPermission("admin.dashboard")]
     public async Task<ActionResult<ApiResponseEnvelope<AdminDashboardStatsDto>>> GetDashboardStats() =>
         Envelope(await service.GetDashboardStatsAsync());
 

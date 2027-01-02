@@ -33,7 +33,7 @@ export interface ProfilePhotoDto {
 
 export interface AuthResponseDto {
   token: string;
-  refreshToken: string;
+  refreshToken?: string;
   encryptedUserId: string;
   username: string;
   fullName: string;
@@ -42,6 +42,7 @@ export interface AuthResponseDto {
   roles: string[];
   permissions: string[];
   expiresAtUtc: string;
+  publicHandle?: string;
 }
 
 export interface UsernameAvailabilityDto {

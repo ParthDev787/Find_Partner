@@ -14,6 +14,7 @@ public sealed class AccessControlModule : IApiModule
 
     public IReadOnlyList<ModulePermissionDescriptor> DeclaredPermissions =>
     [
+        new("admin.dashboard", "View Admin Dashboard", "View live Admin dashboard statistics.", [PortalType.Admin]),
         new("admin.permissions", "Manage RBAC & Portal Access", "Configure portal rules, custom roles, and user overrides.", [PortalType.Admin])
     ];
 

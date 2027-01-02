@@ -30,7 +30,7 @@ public sealed class SafetyService(
             .ToListAsync();
 
         return ApiResult<IReadOnlyList<ReportableMemberDto>>.Ok(profiles.Select(p =>
-            new ReportableMemberDto(EncryptToken(p.User.PublicGuid), p.User.UserName ?? string.Empty, p.User.FullName, p.AvatarUrl)).ToList());
+            new ReportableMemberDto(EncryptToken(p.User.PublicGuid), string.Empty, p.User.FullName, p.AvatarUrl)).ToList());
     }
 
     public async Task<ApiResult<SafetyReportDto>> SubmitReportAsync(CreateSafetyReportRequest request)
@@ -111,7 +111,18 @@ public sealed class SafetyService(
         if (report is null)
             return ApiResult<SafetyReportDto>.Fail("ReportNotFound", "Report not found.");
 
-        report.Status = string.IsNullOrWhiteSpace(request.Status) ? "Resolved" : request.Status.Trim();
+        var rawStatus = string.IsNullOrWhiteSpace(request.Status) ? "Resolved" : request.Status.Trim();
+        var allowedStatus = rawStatus.ToLowerInvariant() switch
+        {
+            "pending" => "Pending",
+            "resolved" => "Resolved",
+            "dismissed" => "Dismissed",
+            _ => string.Empty
+        };
+        if (string.IsNullOrEmpty(allowedStatus))
+            return ApiResult<SafetyReportDto>.Fail("InvalidStatus", "Report status must be Pending, Resolved, or Dismissed.");
+
+        report.Status = allowedStatus;
         report.ModeratorNotes = request.ModeratorNotes?.Trim();
         await db.SaveChangesAsync();
 
@@ -147,7 +158,7 @@ public sealed class SafetyService(
         }
 
         return ApiResult<BlockedUserDto>.Ok(
-            new BlockedUserDto(EncryptToken(target.User.PublicGuid), target.User.UserName ?? string.Empty, target.User.FullName, target.AvatarUrl, block.CreatedAtUtc),
+            new BlockedUserDto(EncryptToken(target.User.PublicGuid), string.Empty, target.User.FullName, target.AvatarUrl, block.CreatedAtUtc),
             $"{target.User.FullName} has been blocked.");
     }
 
@@ -185,7 +196,7 @@ public sealed class SafetyService(
             .Select(b =>
             {
                 var p = profiles[b.BlockedUserId];
-                return new BlockedUserDto(EncryptToken(p.User.PublicGuid), p.User.UserName ?? string.Empty, p.User.FullName, p.AvatarUrl, b.CreatedAtUtc);
+                return new BlockedUserDto(EncryptToken(p.User.PublicGuid), string.Empty, p.User.FullName, p.AvatarUrl, b.CreatedAtUtc);
             }).ToList();
 
         return ApiResult<IReadOnlyList<BlockedUserDto>>.Ok(dtos);

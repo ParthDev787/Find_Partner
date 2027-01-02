@@ -1,4 +1,5 @@
 using FinalDating.Core.ApiClient;
+using FinalDating.Core.Common;
 using FinalDating.Core.DTOs;
 using FinalDating.Shared.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -10,7 +11,7 @@ using Serilog.Context;
 namespace FinalDating.Shared.Controllers;
 
 [AllowAnonymous]
-[EnableRateLimiting("AuthLimiter")]
+[EnableRateLimiting("LogsLimiter")]
 [ApiController]
 [Route(ApiEndpoints.Logs.Base)]
 public sealed class LogsController(AuditChainService auditChain) : ControllerBase
@@ -18,11 +19,12 @@ public sealed class LogsController(AuditChainService auditChain) : ControllerBas
     [HttpPost]
     public async Task<IActionResult> LogFrontendEvent([FromBody] FrontendLogRequest log)
     {
-        var msg = (log.Message ?? string.Empty);
-        if (msg.Length > 1000) msg = msg[..1000];
-        var url = log.Url?.Length > 500 ? log.Url[..500] : log.Url;
-        var correlationId = log.CorrelationId ?? Request.Headers["X-Correlation-Id"].FirstOrDefault() ?? "none";
-        var username = User.Identity?.IsAuthenticated == true ? (User.Identity.Name ?? "unknown") : "anonymous";
+        var msg = LogSanitizer.CleanText(log.Message, 1000);
+        var url = LogSanitizer.CleanText(log.Url, 500);
+        var rawCorr = log.CorrelationId ?? Request.Headers["X-Correlation-Id"].FirstOrDefault() ?? "none";
+        var correlationId = LogSanitizer.CleanText(rawCorr, 100);
+        var isAuthenticated = User.Identity?.IsAuthenticated == true;
+        var username = isAuthenticated ? (User.Identity?.Name ?? "unknown") : "anonymous";
         var ip = AuditChainService.GetClientIp(HttpContext);
 
         var isError = string.Equals(log.Level, "error", StringComparison.OrdinalIgnoreCase);
@@ -41,17 +43,22 @@ public sealed class LogsController(AuditChainService auditChain) : ControllerBas
                 logger.Information("[{Username}@{Ip}] {Message} | {Url}", username, ip, msg, url);
         }
 
-        await auditChain.AppendAsync(
-            level,
-            "Frontend",
-            isError ? "ClientError" : "ClientLog",
-            username,
-            ip,
-            "UI",
-            url,
-            isError ? 500 : 200,
-            correlationId,
-            msg);
+        // Only append authenticated client errors to the tamper-evident AuditLogs chain so
+        // unauthenticated callers cannot flood or poison the admin security audit log.
+        if (isAuthenticated && (isError || isWarn))
+        {
+            await auditChain.AppendAsync(
+                level,
+                "Frontend",
+                isError ? "ClientError" : "ClientLog",
+                username,
+                ip,
+                "UI",
+                url,
+                isError ? 500 : 200,
+                correlationId,
+                msg);
+        }
 
         return Ok();
     }

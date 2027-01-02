@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 
 namespace FinalDating.Module.Auth.Services;
@@ -23,7 +24,8 @@ public sealed class AuthService(
     ITokenStore tokenStore,
     IApiAccessControlService accessControl,
     AuditChainService auditChain,
-    IConfiguration config) : FeatureServiceBase(tokenStore, config)
+    IConfiguration config,
+    IHostEnvironment? env = null) : FeatureServiceBase(tokenStore, config)
 {
     public async Task<ApiResult<UsernameAvailabilityDto>> CheckUsernameAsync(string? rawUsername)
     {
@@ -74,7 +76,8 @@ public sealed class AuthService(
             UserName = username,
             Email = email,
             FullName = request.FullName.Trim(),
-            EmailConfirmed = true
+            // Login is username-only; keep EmailConfirmed false until a real email verification flow completes.
+            EmailConfirmed = false
         };
 
         var createResult = await userManager.CreateAsync(user, request.Password);
@@ -122,13 +125,24 @@ public sealed class AuthService(
         var username = ValidationHelper.NormalizeUsername(input);
         var user = await userManager.FindByNameAsync(username);
 
+        if (user is not null && await userManager.IsLockedOutAsync(user))
+        {
+            await auditChain.AppendAsync("Security", portal, "Auth", username, ip, "POST", "/api/auth/login", 423, corrId,
+                "Blocked login attempt on locked-out account.");
+            return ApiResult<AuthResponseDto>.Fail("AccountLocked", "Too many failed attempts. Please try again in 15 minutes.");
+        }
+
         if (user is null || !await userManager.CheckPasswordAsync(user, request.Password))
         {
+            if (user is not null)
+                await userManager.AccessFailedAsync(user);
+
             await auditChain.AppendAsync("Warning", portal, "Auth", username, ip, "POST", "/api/auth/login", 401, corrId,
                 "Failed login attempt (invalid username or password).");
             return ApiResult<AuthResponseDto>.Fail("InvalidCredentials", "Invalid username or password.");
         }
 
+        await userManager.ResetAccessFailedCountAsync(user);
         user.LastActiveUtc = DateTime.UtcNow;
         var response = await IssueTokensAsync(user, httpResponse);
         await auditChain.AppendAsync("Info", portal, "Auth", user.UserName, ip, "POST", "/api/auth/login", 200, corrId,
@@ -140,15 +154,16 @@ public sealed class AuthService(
 
     public async Task<ApiResult<AuthResponseDto>> RefreshAsync(string? bodyRefreshToken, HttpRequest? httpRequest, HttpResponse? httpResponse)
     {
-        var token = !string.IsNullOrWhiteSpace(bodyRefreshToken)
+        var rawToken = !string.IsNullOrWhiteSpace(bodyRefreshToken)
             ? bodyRefreshToken
             : httpRequest?.Cookies[RefreshCookieName] ?? httpRequest?.Cookies["refreshToken"];
 
-        if (string.IsNullOrWhiteSpace(token))
+        if (string.IsNullOrWhiteSpace(rawToken))
             return ApiResult<AuthResponseDto>.Fail("MissingRefreshToken", "Refresh token was not supplied.");
 
+        var hashedToken = TokenHashHelper.ComputeSha256(rawToken);
         var user = await userManager.Users.FirstOrDefaultAsync(
-            u => u.RefreshToken == token && u.RefreshTokenExpiryUtc > DateTime.UtcNow);
+            u => u.RefreshToken == hashedToken && u.RefreshTokenExpiryUtc > DateTime.UtcNow);
 
         if (user is null)
             return ApiResult<AuthResponseDto>.Fail("InvalidRefreshToken", "Refresh token is invalid or expired.");
@@ -162,10 +177,14 @@ public sealed class AuthService(
         var session = await GetSessionAsync();
         if (session is not null)
         {
-            await db.Users.Where(u => u.Id == session.UserId)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(u => u.RefreshToken, (string?)null)
-                    .SetProperty(u => u.RefreshTokenExpiryUtc, (DateTime?)null));
+            var user = await userManager.FindByIdAsync(session.UserId.ToString());
+            if (user is not null)
+            {
+                user.RefreshToken = null;
+                user.RefreshTokenExpiryUtc = null;
+                // Rotating SecurityStamp immediately revokes all active JWTs for this user.
+                await userManager.UpdateSecurityStampAsync(user);
+            }
         }
 
         httpResponse?.Cookies.Delete(RefreshCookieName);
@@ -196,25 +215,35 @@ public sealed class AuthService(
             avatar,
             session.Roles,
             session.Permissions,
-            DateTime.UtcNow));
+            DateTime.UtcNow,
+            DeriveHandle(user.PublicGuid)));
     }
 
     private async Task<AuthResponseDto> IssueTokensAsync(AppUser user, HttpResponse? httpResponse)
     {
+        if (string.IsNullOrEmpty(user.SecurityStamp))
+            user.SecurityStamp = Guid.NewGuid().ToString("N");
+
         var roles = (await userManager.GetRolesAsync(user)).ToList();
         var permissions = await ((ApiAccessControlService)accessControl).GetEffectivePermissionsAsync(user.Id, roles);
         var refreshToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
         var refreshExpiry = DateTime.UtcNow.AddDays(ParameterPolicies.RefreshTokenDays);
 
-        user.RefreshToken = refreshToken;
+        // Store only the SHA-256 hash in the database so a DB leak never exposes usable refresh tokens.
+        user.RefreshToken = TokenHashHelper.ComputeSha256(refreshToken);
         user.RefreshTokenExpiryUtc = refreshExpiry;
         await userManager.UpdateAsync(user);
+
+        var requireHttpsCookie = (env is not null && !env.IsDevelopment()) ||
+                                 (httpResponse?.HttpContext?.Request.IsHttps == true);
 
         httpResponse?.Cookies.Delete("refreshToken");
         httpResponse?.Cookies.Append(RefreshCookieName, refreshToken, new CookieOptions
         {
             HttpOnly = true,
-            SameSite = SameSiteMode.Lax,
+            Secure = requireHttpsCookie,
+            SameSite = SameSiteMode.Strict,
+            Path = "/api/auth",
             Expires = refreshExpiry
         });
 
@@ -223,13 +252,17 @@ public sealed class AuthService(
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(ClaimTypes.Name, user.UserName ?? string.Empty),
             new("pub_guid", user.PublicGuid.ToString()),
-            new("full_name", user.FullName)
+            new("full_name", user.FullName),
+            new(JwtDefaults.SecurityStampClaim, user.SecurityStamp),
+            new(JwtDefaults.PortalClaim, accessControl.CurrentPortal.ToString())
         };
         claims.AddRange(roles.Select(r => new Claim(ClaimTypes.Role, r)));
 
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Config?["Jwt:SigningKey"] ?? JwtDefaults.DefaultSigningKey));
+        var signingKey = JwtDefaults.RequireStrongSecret(Config?["Jwt:SigningKey"], "Jwt:SigningKey");
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-        var expiresAt = DateTime.UtcNow.AddHours(6);
+        // Short-lived access token (30 minutes) paired with HttpOnly refresh cookie rotation.
+        var expiresAt = DateTime.UtcNow.AddMinutes(30);
 
         var jwt = new JwtSecurityToken(
             issuer: Config?["Jwt:Issuer"] ?? JwtDefaults.DefaultIssuer,
@@ -243,9 +276,10 @@ public sealed class AuthService(
             .Select(p => p.AvatarUrl)
             .FirstOrDefaultAsync();
 
+        // Never expose the raw refresh token in JSON responses — it is transported strictly via HttpOnly cookie.
         return new AuthResponseDto(
             new JwtSecurityTokenHandler().WriteToken(jwt),
-            refreshToken,
+            string.Empty,
             EncryptToken(user.PublicGuid),
             user.UserName ?? string.Empty,
             user.FullName,
@@ -253,6 +287,7 @@ public sealed class AuthService(
             avatar,
             roles,
             permissions,
-            expiresAt);
+            expiresAt,
+            DeriveHandle(user.PublicGuid));
     }
 }

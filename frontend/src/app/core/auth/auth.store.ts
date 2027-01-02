@@ -11,8 +11,9 @@ export class AuthStore {
   readonly session = this.state.asReadonly();
   readonly isAuthenticated = computed(() => !!this.state()?.token);
   readonly token = computed(() => this.state()?.token ?? '');
-  readonly refreshToken = computed(() => this.state()?.refreshToken ?? '');
+  readonly refreshToken = computed(() => '');
   readonly username = computed(() => this.state()?.username ?? '');
+  readonly publicHandle = computed(() => this.state()?.publicHandle || this.state()?.username || '');
   readonly fullName = computed(() => this.state()?.fullName ?? '');
   readonly email = computed(() => this.state()?.email ?? '');
   readonly avatarUrl = computed(() => this.state()?.avatarUrl ?? '');
@@ -37,10 +38,12 @@ export class AuthStore {
 
   setSession(auth: AuthResponseDto): void {
     const existing = this.state();
+    // Never persist refresh tokens in sessionStorage/localStorage — refresh relies strictly on HttpOnly cookie.
     const merged: AuthResponseDto = {
       ...auth,
       token: auth.token || existing?.token || '',
-      refreshToken: auth.refreshToken || existing?.refreshToken || ''
+      refreshToken: '',
+      publicHandle: auth.publicHandle || existing?.publicHandle || auth.username
     };
     this.state.set(merged);
     try {

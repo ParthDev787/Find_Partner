@@ -19,8 +19,10 @@ export interface DecryptedMessageResult {
 }
 
 /**
- * Clean, zero-duplication Web Crypto Signal-style E2EE engine:
- * ECDH P-256 identity keys + HKDF-SHA256 ratchet + AES-256-CBC + HMAC-SHA256.
+ * Web Crypto E2EE engine:
+ * ECDH P-256 identity keys (non-extractable in IndexedDB when available) +
+ * ephemeral-static hybrid HKDF-SHA256 derivation + AES-256-CBC + HMAC-SHA256.
+ * Decrypted messages stay strictly in memory (never cached in localStorage).
  */
 @Injectable({ providedIn: 'root' })
 export class CryptoService {
@@ -37,25 +39,17 @@ export class CryptoService {
     const clean = username.trim().toLowerCase();
     if (!clean) return;
     this.currentUsername = clean;
-    this.loadPersistentMaps(clean);
+    this.removeLegacyPlaintextCaches(clean);
+    this.loadSequenceMap(clean);
 
-    const storageKey = `sparkmatch_e2ee_id_${clean}`;
     let publicKeyJwk: JsonWebKey | null = null;
 
-    const stored = localStorage.getItem(storageKey);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        const privateJwk = await this.unsealPrivateKey(parsed, clean);
-        const privateKey = await this.importEcdhKey(privateJwk, ['deriveBits', 'deriveKey']);
-        const publicKey = await this.importEcdhKey(parsed.publicKeyJwk, []);
-        this.identityKeyPair = { privateKey, publicKey };
-        publicKeyJwk = parsed.publicKeyJwk;
-      } catch {
-        publicKeyJwk = await this.generateAndPersistIdentity(clean, storageKey);
-      }
+    const idbRecord = await this.loadIdentityFromIdb(clean);
+    if (idbRecord) {
+      this.identityKeyPair = idbRecord.keyPair;
+      publicKeyJwk = idbRecord.publicKeyJwk;
     } else {
-      publicKeyJwk = await this.generateAndPersistIdentity(clean, storageKey);
+      publicKeyJwk = await this.generateAndPersistIdentity(clean);
     }
 
     if (publicKeyJwk) {
@@ -67,20 +61,22 @@ export class CryptoService {
 
   async lockMessage(recipientToken: string, recipientUsername: string, plaintext: string): Promise<EncryptedPayload> {
     const peer = recipientUsername.trim().toLowerCase();
-    const sharedSecret = await this.getSharedSecret(recipientToken, peer);
-    if (!sharedSecret) {
-      throw new Error(`Partner ${recipientUsername} has not published an E2EE key yet.`);
+    const { staticSecret, peerKey } = await this.getPeerMaterial(recipientToken, peer);
+    if (!staticSecret || !peerKey) {
+      throw new Error(`Partner has not published an E2EE key yet.`);
     }
 
     const seq = (this.sequenceCounters.get(peer) ?? 0) + 1;
     this.sequenceCounters.set(peer, seq);
     this.saveSeqMap();
 
-    const ephemeral = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const ephemeral = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
     const ephJwk = await crypto.subtle.exportKey('jwk', ephemeral.publicKey);
     const ephemeralPublicKey = JSON.stringify({ x: ephJwk.x, y: ephJwk.y });
 
-    const { encKey, macKey } = await this.deriveMessageKeys(sharedSecret, seq, ephemeralPublicKey);
+    const ephSecret = await crypto.subtle.deriveBits({ name: 'ECDH', public: peerKey }, ephemeral.privateKey, 256);
+    const combinedSecret = this.concatBuffers(staticSecret, ephSecret);
+    const { encKey, macKey } = await this.deriveMessageKeys(combinedSecret, seq, ephemeralPublicKey);
 
     const iv = crypto.getRandomValues(new Uint8Array(16));
     const encoded = new TextEncoder().encode(plaintext);
@@ -99,7 +95,7 @@ export class CryptoService {
       sequence: seq
     };
 
-    this.cacheResult(ciphertext, { text: plaintext, isEncrypted: true, verificationStatus: 'verified' });
+    this.decryptedCache.set(ciphertext, { text: plaintext, isEncrypted: true, verificationStatus: 'verified' });
     return payload;
   }
 
@@ -128,13 +124,27 @@ export class CryptoService {
     const recipient = params.recipientUsername.trim().toLowerCase();
     const peerUsername = params.partnerUsername.trim().toLowerCase();
 
-    const sharedSecret = await this.getSharedSecret(params.partnerToken, peerUsername);
-    if (!sharedSecret) {
+    const { staticSecret } = await this.getPeerMaterial(params.partnerToken, peerUsername);
+    if (!staticSecret || !this.identityKeyPair) {
       return { text: '🔒 Encrypted message (peer key unavailable)', isEncrypted: true, verificationStatus: 'unencrypted' };
     }
 
     try {
-      const { encKey, macKey } = await this.deriveMessageKeys(sharedSecret, params.sequence, params.ephemeralPublicKey);
+      let ikm: ArrayBuffer = staticSecret;
+      if (params.ephemeralPublicKey) {
+        const ephParsed = JSON.parse(params.ephemeralPublicKey) as { x?: string; y?: string };
+        if (ephParsed.x && ephParsed.y) {
+          const ephPub = await this.importEcdhKey({ kty: 'EC', crv: 'P-256', x: ephParsed.x, y: ephParsed.y }, []);
+          const ephSecret = await crypto.subtle.deriveBits(
+            { name: 'ECDH', public: ephPub },
+            this.identityKeyPair.privateKey,
+            256
+          );
+          ikm = this.concatBuffers(staticSecret, ephSecret);
+        }
+      }
+
+      const { encKey, macKey } = await this.deriveMessageKeys(ikm, params.sequence, params.ephemeralPublicKey);
       const authData = new TextEncoder().encode(`${sender}:${recipient}:${params.sequence}:${params.iv}:${params.ciphertext}`);
       const valid = await crypto.subtle.verify('HMAC', macKey, this.fromBase64(params.mac), authData);
 
@@ -153,8 +163,8 @@ export class CryptoService {
         isEncrypted: true,
         verificationStatus: 'verified'
       };
-      this.cacheResult(params.id, result);
-      this.cacheResult(params.ciphertext, result);
+      this.decryptedCache.set(params.id, result);
+      this.decryptedCache.set(params.ciphertext, result);
       return result;
     } catch {
       return { text: '🔒 Encrypted with another session key', isEncrypted: true, verificationStatus: 'unencrypted' };
@@ -162,24 +172,27 @@ export class CryptoService {
   }
 
   clearSession(): void {
+    const user = this.currentUsername;
     this.identityKeyPair = null;
     this.currentUsername = '';
     this.sharedSecrets.clear();
     this.peerKeys.clear();
     this.sequenceCounters.clear();
     this.decryptedCache.clear();
+    if (user) this.removeLegacyPlaintextCaches(user);
   }
 
-  private async getSharedSecret(userToken: string, peerUsername: string): Promise<ArrayBuffer | null> {
-    if (this.sharedSecrets.has(peerUsername)) return this.sharedSecrets.get(peerUsername)!;
-    if (!this.identityKeyPair) return null;
+  private async getPeerMaterial(userToken: string, peerUsername: string): Promise<{ staticSecret: ArrayBuffer | null; peerKey: CryptoKey | null }> {
+    const cachedSecret = this.sharedSecrets.get(peerUsername) ?? null;
+    let peerKey = this.peerKeys.get(peerUsername) ?? null;
+    if (cachedSecret && peerKey) return { staticSecret: cachedSecret, peerKey };
+    if (!this.identityKeyPair) return { staticSecret: null, peerKey: null };
 
-    let peerKey = this.peerKeys.get(peerUsername);
     if (!peerKey) {
       const res = await firstValueFrom(
         this.api.get<UserPublicKeyDto>(ApiEndpoints.chat.userKey(userToken))
       ).catch(() => null);
-      if (!res?.success || !res.data?.publicKeyJwk) return null;
+      if (!res?.success || !res.data?.publicKeyJwk) return { staticSecret: null, peerKey: null };
 
       peerKey = await this.importEcdhKey(JSON.parse(res.data.publicKeyJwk), []);
       this.peerKeys.set(peerUsername, peerKey);
@@ -187,66 +200,20 @@ export class CryptoService {
 
     const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: peerKey }, this.identityKeyPair.privateKey, 256);
     this.sharedSecrets.set(peerUsername, bits);
-    return bits;
+    return { staticSecret: bits, peerKey };
   }
 
-  private async generateAndPersistIdentity(username: string, storageKey: string): Promise<JsonWebKey> {
-    const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits', 'deriveKey']);
+  private async generateAndPersistIdentity(username: string): Promise<JsonWebKey> {
+    // Non-extractable private key prevents JavaScript / XSS from reading raw private key bytes.
+    const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits', 'deriveKey']);
     const publicKeyJwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
-    const privateKeyJwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
-    const sealed = await this.sealPrivateKey(privateKeyJwk, username);
-
-    localStorage.setItem(storageKey, JSON.stringify({ publicKeyJwk, ...sealed }));
     this.identityKeyPair = pair;
+    await this.saveIdentityToIdb(username, pair, publicKeyJwk);
     return publicKeyJwk;
   }
 
   private importEcdhKey(jwk: JsonWebKey, usages: KeyUsage[]): Promise<CryptoKey> {
     return crypto.subtle.importKey('jwk', jwk, { name: 'ECDH', namedCurve: 'P-256' }, true, usages);
-  }
-
-  private async deriveShieldKey(salt: Uint8Array, username: string, usage: KeyUsage): Promise<CryptoKey> {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'app';
-    const baseKey = await crypto.subtle.importKey(
-      'raw',
-      new TextEncoder().encode(`${username}::${origin}::sparkmatch_shield_v1`),
-      'PBKDF2',
-      false,
-      ['deriveKey']
-    );
-    return crypto.subtle.deriveKey(
-      { name: 'PBKDF2', salt: salt as BufferSource, iterations: 100000, hash: 'SHA-256' },
-      baseKey,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      [usage]
-    );
-  }
-
-  private async sealPrivateKey(jwk: JsonWebKey, username: string) {
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const aesKey = await this.deriveShieldKey(salt, username, 'encrypt');
-    const encrypted = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv },
-      aesKey,
-      new TextEncoder().encode(JSON.stringify(jwk))
-    );
-    return {
-      sealedKey: this.toBase64(encrypted),
-      salt: this.toBase64(salt.buffer as ArrayBuffer),
-      iv: this.toBase64(iv.buffer as ArrayBuffer)
-    };
-  }
-
-  private async unsealPrivateKey(data: { sealedKey: string; salt: string; iv: string }, username: string): Promise<JsonWebKey> {
-    const aesKey = await this.deriveShieldKey(this.fromBase64(data.salt), username, 'decrypt');
-    const plain = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: this.fromBase64(data.iv) },
-      aesKey,
-      this.fromBase64(data.sealedKey)
-    );
-    return JSON.parse(new TextDecoder().decode(plain));
   }
 
   private async deriveMessageKeys(sharedSecret: ArrayBuffer, sequence: number, ephemeralJwk?: string) {
@@ -268,14 +235,22 @@ export class CryptoService {
     return { encKey, macKey };
   }
 
-  private loadPersistentMaps(username: string): void {
+  private concatBuffers(a: ArrayBuffer, b: ArrayBuffer): ArrayBuffer {
+    const out = new Uint8Array(a.byteLength + b.byteLength);
+    out.set(new Uint8Array(a), 0);
+    out.set(new Uint8Array(b), a.byteLength);
+    return out.buffer;
+  }
+
+  private removeLegacyPlaintextCaches(username: string): void {
     try {
-      const cacheRaw = localStorage.getItem(`sparkmatch_e2ee_cache_${username}`);
-      if (cacheRaw) {
-        for (const [k, v] of Object.entries(JSON.parse(cacheRaw))) {
-          this.decryptedCache.set(k, v as DecryptedMessageResult);
-        }
-      }
+      localStorage.removeItem(`sparkmatch_e2ee_cache_${username}`);
+      localStorage.removeItem(`sparkmatch_e2ee_id_${username}`);
+    } catch {}
+  }
+
+  private loadSequenceMap(username: string): void {
+    try {
       const seqRaw = localStorage.getItem(`sparkmatch_e2ee_seq_${username}`);
       if (seqRaw) {
         for (const [k, v] of Object.entries(JSON.parse(seqRaw))) {
@@ -285,20 +260,60 @@ export class CryptoService {
     } catch {}
   }
 
-  private cacheResult(key: string, value: DecryptedMessageResult): void {
-    this.decryptedCache.set(key, value);
-    if (!this.currentUsername) return;
-    try {
-      const tail = Array.from(this.decryptedCache.entries()).slice(-500);
-      localStorage.setItem(`sparkmatch_e2ee_cache_${this.currentUsername}`, JSON.stringify(Object.fromEntries(tail)));
-    } catch {}
-  }
-
   private saveSeqMap(): void {
     if (!this.currentUsername) return;
     try {
       localStorage.setItem(`sparkmatch_e2ee_seq_${this.currentUsername}`, JSON.stringify(Object.fromEntries(this.sequenceCounters)));
     } catch {}
+  }
+
+  private openIdb(): Promise<IDBDatabase | null> {
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    return new Promise((resolve) => {
+      try {
+        const req = indexedDB.open('findrightperson_e2ee_v1', 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('identities')) {
+            db.createObjectStore('identities');
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  private async loadIdentityFromIdb(username: string): Promise<{ keyPair: CryptoKeyPair; publicKeyJwk: JsonWebKey } | null> {
+    const db = await this.openIdb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction('identities', 'readonly');
+        const req = tx.objectStore('identities').get(username);
+        req.onsuccess = () => resolve((req.result as { keyPair: CryptoKeyPair; publicKeyJwk: JsonWebKey }) || null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  private async saveIdentityToIdb(username: string, keyPair: CryptoKeyPair, publicKeyJwk: JsonWebKey): Promise<void> {
+    const db = await this.openIdb();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction('identities', 'readwrite');
+        tx.objectStore('identities').put({ keyPair, publicKeyJwk }, username);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
   }
 
   private toBase64(buf: ArrayBuffer): string {

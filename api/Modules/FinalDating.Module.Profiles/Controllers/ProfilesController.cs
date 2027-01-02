@@ -6,6 +6,7 @@ using FinalDating.Shared.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace FinalDating.Module.Profiles.Controllers;
 
@@ -34,6 +35,8 @@ public sealed class ProfilesController(ProfileService service) : EnvelopeControl
         Envelope(await service.GetByTokenAsync(token));
 
     [HttpPost("me/photos")]
+    [EnableRateLimiting("UploadLimiter")]
+    [RequestSizeLimit(6 * 1024 * 1024)]
     [RequireApiPermission("profiles.edit")]
     public async Task<ActionResult<ApiResponseEnvelope<ProfilePhotoDto>>> UploadPhoto(IFormFile file) =>
         Envelope(await service.UploadPhotoAsync(file));

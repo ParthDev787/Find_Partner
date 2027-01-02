@@ -415,7 +415,10 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
             const enc = await this.crypto.lockMessage(conv.encryptedPartnerId, conv.partnerUsername, text);
             bodyPayload = { body: '', isEncrypted: true, ...enc };
           } catch (err) {
-            this.toast.warning((err as Error).message + ' Sending standard SignalR message instead.');
+            // Fail closed: never silently downgrade private encrypted chat to plaintext.
+            this.draft = text;
+            this.toast.error((err as Error).message + ' Switch off Private Chat if you want to send a standard message.');
+            return;
           }
         }
 
@@ -505,8 +508,8 @@ export class ChatInboxComponent implements OnInit, OnDestroy {
   }
 
   private async decodeMessage(m: ChatMessageDto, conv: ConversationSummaryDto): Promise<DisplayChatMessage> {
-    const myUsername = this.auth.username();
-    const recipientUsername = m.isOwnMessage ? conv.partnerUsername : myUsername;
+    const myHandle = this.auth.publicHandle();
+    const recipientUsername = m.isOwnMessage ? conv.partnerUsername : myHandle;
     const dec = await this.crypto.unlockMessage({
       id: m.encryptedMessageId,
       partnerToken: conv.encryptedPartnerId,

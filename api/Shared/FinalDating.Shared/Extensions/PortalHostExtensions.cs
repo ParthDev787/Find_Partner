@@ -12,12 +12,15 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using Serilog;
 using Serilog.Filters;
@@ -61,7 +64,10 @@ public static class PortalHostExtensions
             opt.Password.RequireUppercase = true;
             opt.Password.RequireNonAlphanumeric = true;
             opt.Password.RequiredLength = 8;
-            // Email is optional for user privacy; non-empty email uniqueness is enforced manually in Auth/Profile services.
+            opt.Lockout.AllowedForNewUsers = true;
+            opt.Lockout.MaxFailedAccessAttempts = 5;
+            opt.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+            // Email is optional for user privacy; non-empty email uniqueness is enforced via unique filtered index + app checks.
             opt.User.RequireUniqueEmail = false;
         })
         .AddRoles<AppRole>()
@@ -91,17 +97,41 @@ public static class PortalHostExtensions
         ModuleRegistry registry,
         Action<WebApplication>? configureEndpoints = null)
     {
+        app.UseForwardedHeaders(new ForwardedHeadersOptions
+        {
+            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+        });
         app.UseMiddleware<ExceptionHandlingMiddleware>();
+        if (!app.Environment.IsDevelopment())
+        {
+            app.UseHsts();
+            app.UseHttpsRedirection();
+        }
         app.UseCors("FrontendCors");
         app.UseMiddleware<SecurityHeadersMiddleware>();
         app.UseMiddleware<RequestLoggingMiddleware>();
         app.UseRateLimiter();
         var uploadsRoot = MediaStorageService.GetSharedUploadsRoot(app.Environment);
         Directory.CreateDirectory(uploadsRoot);
+        var imageContentTypes = new FileExtensionContentTypeProvider();
+        imageContentTypes.Mappings.Clear();
+        imageContentTypes.Mappings[".jpg"] = "image/jpeg";
+        imageContentTypes.Mappings[".jpeg"] = "image/jpeg";
+        imageContentTypes.Mappings[".png"] = "image/png";
+        imageContentTypes.Mappings[".webp"] = "image/webp";
+        imageContentTypes.Mappings[".gif"] = "image/gif";
         app.UseStaticFiles(new StaticFileOptions
         {
             FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(uploadsRoot),
-            RequestPath = "/uploads"
+            RequestPath = "/uploads",
+            ContentTypeProvider = imageContentTypes,
+            ServeUnknownFileTypes = false,
+            OnPrepareResponse = ctx =>
+            {
+                ctx.Context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+                ctx.Context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; sandbox;";
+                ctx.Context.Response.Headers["Content-Disposition"] = "inline";
+            }
         });
         app.UseMiddleware<PortalSecurityMiddleware>();
 
@@ -147,7 +177,8 @@ public static class PortalHostExtensions
     {
         builder.WebHost.ConfigureKestrel(options =>
         {
-            options.Limits.MaxRequestBodySize = 35 * 1024 * 1024;
+            // Keep global JSON body limit tight; large upload endpoints opt in via [RequestSizeLimit].
+            options.Limits.MaxRequestBodySize = 2 * 1024 * 1024;
             options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(30);
             options.Limits.KeepAliveTimeout = TimeSpan.FromMinutes(2);
         });
@@ -155,7 +186,8 @@ public static class PortalHostExtensions
 
     private static void ConfigureJwtAndAuth(WebApplicationBuilder builder, PortalType portalType)
     {
-        var signingKey = builder.Configuration["Jwt:SigningKey"] ?? JwtDefaults.DefaultSigningKey;
+        var signingKey = JwtDefaults.RequireStrongSecret(builder.Configuration["Jwt:SigningKey"], "Jwt:SigningKey");
+        JwtDefaults.RequireStrongSecret(builder.Configuration["UrlToken:Secret"], "UrlToken:Secret");
         var issuer = builder.Configuration["Jwt:Issuer"] ?? JwtDefaults.DefaultIssuer;
         var audience = builder.Configuration["Jwt:Audience"] ?? JwtDefaults.DefaultAudience;
 
@@ -182,6 +214,34 @@ public static class PortalHostExtensions
                         if (!string.IsNullOrEmpty(accessToken) && context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
                             context.Token = accessToken;
                         return Task.CompletedTask;
+                    },
+                    OnTokenValidated = async context =>
+                    {
+                        var userId = context.Principal?.GetUserId() ?? 0;
+                        if (userId <= 0)
+                        {
+                            context.Fail("Invalid user identifier.");
+                            return;
+                        }
+
+                        var stampClaim = context.Principal?.FindFirst(JwtDefaults.SecurityStampClaim)?.Value;
+                        if (string.IsNullOrEmpty(stampClaim))
+                        {
+                            context.Fail("Missing security stamp claim.");
+                            return;
+                        }
+
+                        var db = context.HttpContext.RequestServices.GetRequiredService<FinalDatingDbContext>();
+                        var currentStamp = await db.Users.AsNoTracking()
+                            .Where(u => u.Id == userId)
+                            .Select(u => u.SecurityStamp)
+                            .FirstOrDefaultAsync();
+
+                        if (string.IsNullOrEmpty(currentStamp) ||
+                            !string.Equals(currentStamp, stampClaim, StringComparison.Ordinal))
+                        {
+                            context.Fail("Session has been revoked.");
+                        }
                     }
                 };
             });
@@ -204,9 +264,34 @@ public static class PortalHostExtensions
             options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
                 RateLimitPartition.GetFixedWindowLimiter(
                     ctx.Connection.RemoteIpAddress?.ToString() ?? "anon",
-                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 3000, Window = TimeSpan.FromMinutes(1) }));
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 300, Window = TimeSpan.FromMinutes(1) }));
 
             options.AddPolicy("AuthLimiter", ctx =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    ctx.Connection.RemoteIpAddress?.ToString() ?? "anon",
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 15, Window = TimeSpan.FromMinutes(1) }));
+
+            options.AddPolicy("UsernameCheckLimiter", ctx =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    ctx.Connection.RemoteIpAddress?.ToString() ?? "anon",
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 15, Window = TimeSpan.FromMinutes(1) }));
+
+            options.AddPolicy("LogsLimiter", ctx =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    ctx.Connection.RemoteIpAddress?.ToString() ?? "anon",
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+
+            options.AddPolicy("UploadLimiter", ctx =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    ctx.Connection.RemoteIpAddress?.ToString() ?? "anon",
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 15, Window = TimeSpan.FromMinutes(5) }));
+
+            options.AddPolicy("ChatSendLimiter", ctx =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    ctx.Connection.RemoteIpAddress?.ToString() ?? "anon",
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
+
+            options.AddPolicy("SwipeLimiter", ctx =>
                 RateLimitPartition.GetFixedWindowLimiter(
                     ctx.Connection.RemoteIpAddress?.ToString() ?? "anon",
                     _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
@@ -251,8 +336,7 @@ public static class PortalHostExtensions
         app.MapGet("/api/platform/health", () => Results.Ok(new
         {
             status = "Healthy",
-            portal = portalType.ToString(),
-            modules = registry.Modules.Select(m => m.ModuleCode)
+            portal = portalType.ToString()
         }));
 
         app.MapGet("/api/platform/modules", async (IApiAccessControlService accessControl) =>
@@ -272,7 +356,7 @@ public static class PortalHostExtensions
             }
 
             return Results.Ok(new { portal = portalType.ToString(), menu = allowedMenu, permissions = allowedPerms });
-        }).RequireAuthorization();
+        }).RequireAuthorization(ApiPolicies.AdminOnly);
 
         app.MapGet("/api/platform/features", async (HttpContext ctx, FinalDatingDbContext db) =>
         {
@@ -287,7 +371,7 @@ public static class PortalHostExtensions
                     : string.Equals(f.Stage, "Beta", StringComparison.OrdinalIgnoreCase) ||
                       string.Equals(f.Stage, "Live", StringComparison.OrdinalIgnoreCase))
                 .Select(f => new FinalDating.Core.DTOs.FeatureFlagDto(
-                    f.Key, f.Name, f.Description, f.Stage, f.UpdatedBy, f.UpdatedAtUtc))
+                    f.Key, f.Name, f.Description, f.Stage, isStaff ? f.UpdatedBy : null, f.UpdatedAtUtc))
                 .ToList();
 
             return Results.Ok(FinalDating.Core.ApiClient.ApiResponseEnvelope<IReadOnlyList<FinalDating.Core.DTOs.FeatureFlagDto>>
@@ -304,7 +388,16 @@ public static class PortalHostExtensions
 
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<AppRole>>();
-        await DbSeeder.SeedAsync(db, userManager, roleManager, registry);
+        var seedDemoUsers = app.Environment.IsDevelopment() ||
+                            app.Configuration.GetValue<bool>("Seed:DemoUsers");
+        await DbSeeder.SeedAsync(
+            db,
+            userManager,
+            roleManager,
+            registry,
+            seedDemoUsers: seedDemoUsers,
+            adminPasswordOverride: app.Configuration["Seed:AdminPassword"],
+            demoPasswordOverride: app.Configuration["Seed:DemoPassword"]);
         await PortalApiDiscoveryHelper.SyncAsync(db, registry);
     }
 

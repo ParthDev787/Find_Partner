@@ -734,7 +734,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
         this.adminRealtime.connect();
       } else {
         this.realtime.connect();
-        this.crypto.initializeIdentity(this.auth.username());
+        this.crypto.initializeIdentity(this.auth.publicHandle());
         this.activity.ensureLoaded();
         this.subs.push(
           this.realtime.message$.subscribe(() => this.activity.refreshUnreadCount()),
@@ -770,7 +770,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
     this.realtime.disconnect();
     this.adminRealtime.disconnect();
     this.crypto.clearSession();
-    this.activity.clearMemory();
+    this.activity.clearMemory(true);
     this.featureFlags.clear();
     this.auth.clear();
     this.theme.applyDefaultTheme();

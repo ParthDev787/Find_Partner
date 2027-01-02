@@ -63,6 +63,22 @@ public sealed class ProfileService(
         if (target is null)
             return ApiResult<UserProfileDto>.Fail("ProfileNotFound", "Profile not found.");
 
+        if (target.UserId != session.UserId)
+        {
+            var isBlocked = await db.Blocks.AsNoTracking().AnyAsync(b =>
+                (b.BlockerUserId == session.UserId && b.BlockedUserId == target.UserId) ||
+                (b.BlockerUserId == target.UserId && b.BlockedUserId == session.UserId));
+            var isTargetAdmin = await (
+                from ur in db.UserRoles
+                join r in db.Roles on ur.RoleId equals r.Id
+                where ur.UserId == target.UserId && r.Name == "Admin"
+                select ur.UserId
+            ).AnyAsync();
+
+            if (isBlocked || isTargetAdmin)
+                return ApiResult<UserProfileDto>.Fail("ProfileNotFound", "Profile not found.");
+        }
+
         var distance = me is null
             ? 0
             : GeoDistanceHelper.CalculateKm(me.Latitude, me.Longitude, target.Latitude, target.Longitude);
@@ -77,11 +93,27 @@ public sealed class ProfileService(
 
         var me = await db.Profiles.AsNoTracking().FirstOrDefaultAsync(p => p.UserId == session.UserId);
 
+        var blockedIds = await db.Blocks.AsNoTracking()
+            .Where(b => b.BlockerUserId == session.UserId || b.BlockedUserId == session.UserId)
+            .Select(b => b.BlockerUserId == session.UserId ? b.BlockedUserId : b.BlockerUserId)
+            .ToHashSetAsync();
+
+        var adminIds = await (
+            from ur in db.UserRoles
+            join r in db.Roles on ur.RoleId equals r.Id
+            where r.Name == "Admin"
+            select ur.UserId
+        ).ToHashSetAsync();
+
         var query = db.Profiles
             .Include(p => p.User)
             .Include(p => p.Photos)
             .AsNoTracking()
-            .Where(p => p.UserId != session.UserId && p.Age >= filter.MinAge && p.Age <= filter.MaxAge);
+            .Where(p => p.UserId != session.UserId
+                        && !blockedIds.Contains(p.UserId)
+                        && !adminIds.Contains(p.UserId)
+                        && p.Age >= filter.MinAge
+                        && p.Age <= filter.MaxAge);
 
         if (!string.Equals(filter.PreferredGender, "Everyone", StringComparison.OrdinalIgnoreCase))
             query = query.Where(p => p.Gender == filter.PreferredGender);
@@ -299,8 +331,9 @@ public sealed class ProfileService(
 
     private async Task<(string PlanCode, int MaxPhotos)> GetUserPlanPhotoLimitAsync(long userId)
     {
+        var now = DateTime.UtcNow;
         var sub = await db.UserSubscriptions.AsNoTracking()
-            .FirstOrDefaultAsync(s => s.UserId == userId && s.Status == "Active");
+            .FirstOrDefaultAsync(s => s.UserId == userId && s.Status == "Active" && (s.ExpiresAtUtc == null || s.ExpiresAtUtc > now));
         var planCode = string.IsNullOrWhiteSpace(sub?.PlanCode) ? "FREE" : sub.PlanCode.Trim().ToUpperInvariant();
         return (planCode, ParameterPolicies.GetMaxPhotosForPlan(planCode));
     }

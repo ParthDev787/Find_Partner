@@ -37,20 +37,23 @@ export const httpAuthInterceptor: HttpInterceptorFn = (req, next) => {
 
   return next(addHeaders(authStore.token())).pipe(
     catchError((err: HttpErrorResponse) => {
-      const isAuthRoute = req.url.includes('/api/auth/login') || req.url.includes('/api/auth/refresh') || req.url.includes('/api/logs');
+      const isAuthRoute =
+        req.url.includes('/api/auth/login') ||
+        req.url.includes('/api/auth/register') ||
+        req.url.includes('/api/auth/logout') ||
+        req.url.includes('/api/auth/refresh') ||
+        req.url.includes('/api/logs');
 
-      if (err.status === 401 && !isAuthRoute && !refreshInProgress && authStore.refreshToken()) {
+      if (err.status === 401 && !isAuthRoute && !refreshInProgress && authStore.isAuthenticated()) {
         refreshInProgress = true;
         const bareHttp = new HttpClient(httpBackend);
-        const refreshBaseUrl = portal === 'Admin'
-          ? environment.adminApiBaseUrl
-          : portal === 'App'
-            ? environment.appApiBaseUrl
-            : environment.websiteApiBaseUrl;
+        // Single-login cookies are issued by the Website auth host; route cookie refreshes there so
+        // Admin/App API 401s also refresh seamlessly without storing refresh tokens in JS storage.
+        const refreshBaseUrl = environment.websiteApiBaseUrl;
         return bareHttp.post<ApiEnvelope<AuthResponseDto>>(
           `${refreshBaseUrl}/${ApiEndpoints.auth.refresh}`,
-          { refreshToken: authStore.refreshToken() },
-          { headers: { 'X-FinalDating-Portal': portal }, withCredentials: true }
+          {},
+          { headers: { 'X-FinalDating-Portal': 'Website' }, withCredentials: true }
         ).pipe(
           switchMap((env) => {
             refreshInProgress = false;

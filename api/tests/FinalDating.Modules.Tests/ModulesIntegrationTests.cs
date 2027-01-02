@@ -47,6 +47,8 @@ internal sealed class TestTokenStore : ITokenStore
 
 internal sealed class TestFixture : IAsyncDisposable
 {
+    internal const string TestJwtKey = "UnitTest_Only_Random_JWT_Signing_Key_Value_9876543210!";
+    internal const string TestUrlSecret = "UnitTest_Only_Random_UrlToken_AES_Secret_Value_9876543210!";
     private readonly SqliteConnection _conn;
     public ServiceProvider Provider { get; }
     public FinalDatingDbContext Db { get; }
@@ -60,9 +62,10 @@ internal sealed class TestFixture : IAsyncDisposable
         var services = new ServiceCollection();
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Jwt:SigningKey"] = JwtDefaults.DefaultSigningKey,
+            ["Jwt:SigningKey"] = TestJwtKey,
             ["Jwt:Issuer"] = JwtDefaults.DefaultIssuer,
-            ["Jwt:Audience"] = JwtDefaults.DefaultAudience
+            ["Jwt:Audience"] = JwtDefaults.DefaultAudience,
+            ["UrlToken:Secret"] = TestUrlSecret
         }).Build();
 
         services.AddSingleton<IConfiguration>(config);
@@ -149,7 +152,8 @@ public sealed class ModulesIntegrationTests
         var res = await discovery.GetFeedAsync(new DiscoveryFilterDto());
 
         res.Success.Should().BeTrue();
-        res.Data!.Items.Should().NotContain(c => c.Username == "alex" || c.Username == "admin");
+        res.Data!.Items.Should().NotContain(c => c.FullName == "Alex Rivera" || c.FullName == "Platform Admin");
+        res.Data!.Items.Should().OnlyContain(c => string.IsNullOrEmpty(c.Username));
     }
 
     [Fact]
@@ -159,7 +163,8 @@ public sealed class ModulesIntegrationTests
         fx.SignInAs("alex");
 
         var chat = fx.Provider.GetRequiredService<ChatService>();
-        var keyRes = await chat.PublishPublicKeyAsync(new PublicKeyUploadRequest("""{"kty":"EC","crv":"P-256"}"""));
+        var keyRes = await chat.PublishPublicKeyAsync(new PublicKeyUploadRequest(
+            """{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}"""));
         keyRes.Success.Should().BeTrue();
 
         var convs = await chat.GetConversationsAsync();
@@ -191,12 +196,12 @@ public sealed class ModulesIntegrationTests
         var maya = fx.Db.Users.First(u => u.UserName == "maya_sharma");
 
         var unmatched = await safety.SubmitReportAsync(new CreateSafetyReportRequest(
-            UrlTokenProtector.EncryptGuid(kabir.PublicGuid), "Spam", "Unmatched test"));
+            UrlTokenProtector.EncryptGuid(kabir.PublicGuid, TestFixture.TestUrlSecret), "Spam", "Unmatched test"));
         unmatched.Success.Should().BeFalse();
         unmatched.ErrorCode.Should().Be("Forbidden");
 
         var matched = await safety.SubmitReportAsync(new CreateSafetyReportRequest(
-            UrlTokenProtector.EncryptGuid(maya.PublicGuid), "Behavior", "Matched test"));
+            UrlTokenProtector.EncryptGuid(maya.PublicGuid, TestFixture.TestUrlSecret), "Behavior", "Matched test"));
         matched.Success.Should().BeTrue();
     }
 
@@ -223,14 +228,30 @@ public sealed class ModulesIntegrationTests
         underage.Success.Should().BeFalse();
         underage.ErrorCode.Should().Be("InvalidAge");
 
-        var okReg = await auth.RegisterAsync(new RegisterRequest("new_user", "new@local.test", "New User", "Strong@123", 23, "Female"));
+        var httpCtx = new DefaultHttpContext();
+        var okReg = await auth.RegisterAsync(new RegisterRequest("new_user", "new@local.test", "New User", "Strong@123", 23, "Female"), httpCtx.Response);
         okReg.Success.Should().BeTrue();
         okReg.Data!.Token.Should().NotBeNullOrWhiteSpace();
-        okReg.Data.RefreshToken.Should().NotBeNullOrWhiteSpace();
+        // Raw refresh token must NOT be exposed in JSON body; it is sent only via HttpOnly cookie.
+        okReg.Data.RefreshToken.Should().BeEmpty();
+        var setCookie = httpCtx.Response.Headers.SetCookie
+            .First(c => c is not null && c.StartsWith("refreshToken_Website=", StringComparison.Ordinal))!;
+        var rawCookie = Uri.UnescapeDataString(setCookie.Split(';')[0].Split('=', 2)[1]);
+        rawCookie.Should().NotBeNullOrWhiteSpace();
 
-        var refreshed = await auth.RefreshAsync(okReg.Data.RefreshToken, null, null);
+        // DB stores only SHA-256 hash, never plaintext refresh token.
+        var dbUser = await fx.Db.Users.AsNoTracking().FirstAsync(u => u.UserName == "new_user");
+        dbUser.RefreshToken.Should().NotBe(rawCookie);
+        dbUser.RefreshToken.Should().Be(TokenHashHelper.ComputeSha256(rawCookie));
+
+        var refreshCtx = new DefaultHttpContext();
+        var refreshed = await auth.RefreshAsync(rawCookie, null, refreshCtx.Response);
         refreshed.Success.Should().BeTrue();
-        refreshed.Data!.RefreshToken.Should().NotBe(okReg.Data.RefreshToken);
+        refreshed.Data!.RefreshToken.Should().BeEmpty();
+        var refreshedHeader = refreshCtx.Response.Headers.SetCookie
+            .First(c => c is not null && c.StartsWith("refreshToken_Website=", StringComparison.Ordinal))!;
+        var refreshedCookie = Uri.UnescapeDataString(refreshedHeader.Split(';')[0].Split('=', 2)[1]);
+        refreshedCookie.Should().NotBe(rawCookie);
     }
 
     [Fact]
@@ -273,7 +294,7 @@ public sealed class ModulesIntegrationTests
         var profiles = fx.Provider.GetRequiredService<ProfileService>();
         var subs = fx.Provider.GetRequiredService<SubscriptionService>();
 
-        var pngBytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+        var pngBytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13 };
         IFormFile MakePhoto(string name) => new FormFile(new MemoryStream(pngBytes), 0, pngBytes.Length, "file", name)
         {
             Headers = new HeaderDictionary(),
@@ -316,7 +337,7 @@ public sealed class ModulesIntegrationTests
         await using var fx = new TestFixture();
         var profiles = fx.Provider.GetRequiredService<ProfileService>();
 
-        var pngBytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+        var pngBytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13 };
         IFormFile MakePhoto(string name) => new FormFile(new MemoryStream(pngBytes), 0, pngBytes.Length, "file", name)
         {
             Headers = new HeaderDictionary(),
@@ -369,7 +390,7 @@ public sealed class ModulesIntegrationTests
         var profiles = fx.Provider.GetRequiredService<ProfileService>();
         var subs = fx.Provider.GetRequiredService<SubscriptionService>();
 
-        var pngBytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+        var pngBytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13 };
         IFormFile MakePhoto(string name) => new FormFile(new MemoryStream(pngBytes), 0, pngBytes.Length, "file", name)
         {
             Headers = new HeaderDictionary(),
@@ -448,12 +469,12 @@ public sealed class ModulesIntegrationTests
         var matches = fx.Provider.GetRequiredService<MatchService>();
         var subs = fx.Provider.GetRequiredService<SubscriptionService>();
 
-        // Alex has a seeded pending SuperLike request from Zara
+        // Alex has a seeded pending SuperLike request from Zara (private login username masked)
         var incoming = await matches.GetIncomingRequestsAsync();
         incoming.Success.Should().BeTrue();
-        incoming.Data!.Should().Contain(r => r.SenderUsername == "zara_khan");
+        incoming.Data!.Should().Contain(r => r.SenderName == "Zara Khan" && string.IsNullOrEmpty(r.SenderUsername));
 
-        var zaraReq = incoming.Data!.First(r => r.SenderUsername == "zara_khan");
+        var zaraReq = incoming.Data!.First(r => r.SenderName == "Zara Khan");
         var accepted = await matches.RespondToRequestAsync(zaraReq.EncryptedRequestId, accept: true);
         accepted.Success.Should().BeTrue();
         accepted.Data!.IsMatch.Should().BeTrue();
@@ -482,10 +503,12 @@ public sealed class ModulesIntegrationTests
         var discovery = fx.Provider.GetRequiredService<DiscoveryService>();
 
         var maya = fx.Db.Users.First(u => u.UserName == "maya_sharma");
-        var mayaToken = UrlTokenProtector.EncryptGuid(maya.PublicGuid);
+        var mayaToken = UrlTokenProtector.EncryptGuid(maya.PublicGuid, TestFixture.TestUrlSecret);
 
         var convs = await chat.GetConversationsAsync();
-        var convToken = convs.Data!.First(c => c.PartnerUsername == "maya_sharma").EncryptedConversationId;
+        var mayaConv = convs.Data!.First(c => c.PartnerName == "Maya Sharma");
+        mayaConv.PartnerUsername.Should().StartWith("m_").And.NotBe("maya_sharma");
+        var convToken = mayaConv.EncryptedConversationId;
 
         var blockRes = await safety.BlockUserAsync(new BlockUserRequest(mayaToken, "Test block"));
         blockRes.Success.Should().BeTrue();
@@ -495,7 +518,7 @@ public sealed class ModulesIntegrationTests
         blockedSend.ErrorCode.Should().Be("Forbidden");
 
         var feed = await discovery.GetFeedAsync(new DiscoveryFilterDto());
-        feed.Data!.Items.Should().NotContain(c => c.Username == "maya_sharma");
+        feed.Data!.Items.Should().NotContain(c => c.FullName == "Maya Sharma");
 
         var unblock = await safety.UnblockUserAsync(mayaToken);
         unblock.Success.Should().BeTrue();
@@ -517,7 +540,7 @@ public sealed class ModulesIntegrationTests
         createdRole.Success.Should().BeTrue();
 
         var alex = fx.Db.Users.First(u => u.UserName == "alex");
-        var alexToken = UrlTokenProtector.EncryptGuid(alex.PublicGuid);
+        var alexToken = UrlTokenProtector.EncryptGuid(alex.PublicGuid, TestFixture.TestUrlSecret);
 
         var assignRes = await adminSvc.AssignUserRoleAsync(new AssignUserRoleRequest(alexToken, "VIP", Assign: true));
         assignRes.Success.Should().BeTrue();
@@ -528,6 +551,9 @@ public sealed class ModulesIntegrationTests
 
         (await accessControl.IsUserAllowedAsync(alex.Id, "discovery.view")).Should().BeFalse();
         (await accessControl.IsUserAllowedAsync(alex.Id, "chat.send")).Should().BeTrue();
+
+        // Add portal rules check with fail-closed default for unknown permission codes
+        (await accessControl.IsPortalAllowedAsync("unknown.never_registered", PortalType.Website)).Should().BeFalse();
 
         // Toggle portal rule for Website
         var portalToggle = await adminSvc.UpdatePortalPermissionAsync(new UpdatePortalPermissionRequest("subscriptions.manage", "Website", IsAllowed: false));
@@ -592,5 +618,49 @@ public sealed class ModulesIntegrationTests
 
         var alex = fx.Db.Users.First(u => u.UserName == "alex");
         (await accessControl.IsUserAllowedAsync(alex.Id, "events.view")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SecurityFixes_ShouldRejectPrivateJwk_InvalidSwipeOrStatus_AndSpoofedFeedbackUsername()
+    {
+        await using var fx = new TestFixture();
+        fx.SignInAs("alex");
+
+        // 1. Reject JWK containing private key component 'd'
+        var chat = fx.Provider.GetRequiredService<ChatService>();
+        var privJwk = await chat.PublishPublicKeyAsync(new PublicKeyUploadRequest(
+            """{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0","d":"secret"}"""));
+        privJwk.Success.Should().BeFalse();
+        privJwk.ErrorCode.Should().Be("InvalidKey");
+
+        // 2. Reject arbitrary swipe action string
+        var matches = fx.Provider.GetRequiredService<MatchService>();
+        var zara = fx.Db.Users.First(u => u.UserName == "zara_khan");
+        var badSwipe = await matches.SwipeAsync(new SwipeRequest(
+            UrlTokenProtector.EncryptGuid(zara.PublicGuid, TestFixture.TestUrlSecret), "HackedAction"));
+        badSwipe.Success.Should().BeFalse();
+        badSwipe.ErrorCode.Should().Be("InvalidAction");
+
+        // 3. Reject invalid report resolution status
+        var safety = fx.Provider.GetRequiredService<SafetyService>();
+        var maya = fx.Db.Users.First(u => u.UserName == "maya_sharma");
+        var report = await safety.SubmitReportAsync(new CreateSafetyReportRequest(
+            UrlTokenProtector.EncryptGuid(maya.PublicGuid, TestFixture.TestUrlSecret), "Spam", "Test"));
+        report.Success.Should().BeTrue();
+        var badStatus = await safety.ResolveReportAsync(report.Data!.EncryptedReportId, new ResolveSafetyReportRequest("FakeStatus"));
+        badStatus.Success.Should().BeFalse();
+        badStatus.ErrorCode.Should().Be("InvalidStatus");
+
+        // 4. Unauthenticated feedback ignores spoofed username
+        fx.TokenStore.Session = null;
+        var feedback = fx.Provider.GetRequiredService<FeedbackService>();
+        var fb = await feedback.SubmitAsync(new SubmitFeedbackForm
+        {
+            Username = "admin",
+            Category = "Bug",
+            Description = "Anon feedback"
+        }, "127.0.0.1");
+        fb.Success.Should().BeTrue();
+        fb.Data!.Username.Should().Be("Anonymous");
     }
 }

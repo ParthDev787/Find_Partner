@@ -36,13 +36,20 @@ export class MemberActivityService {
     this.refreshUnreadCount();
   }
 
-  clearMemory(): void {
+  clearMemory(clearPersisted = false): void {
+    const user = this.loadedForUser || this.auth.username().trim().toLowerCase();
     this.loadedForUser = '';
     this.visits.set([]);
     this.favourites.set([]);
     this.vipMembers.set([]);
     this.unreadMessages.set(0);
     this.previewProfile.set(null);
+    if (clearPersisted && user) {
+      try {
+        localStorage.removeItem(this.getStorageKey(user, 'visits'));
+        localStorage.removeItem(this.getStorageKey(user, 'favs'));
+      } catch {}
+    }
   }
 
   refreshVipMembers(): void {

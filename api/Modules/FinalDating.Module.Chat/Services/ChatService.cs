@@ -74,7 +74,7 @@ public sealed class ChatService(
             result.Add(new ConversationSummaryDto(
                 EncryptToken(conv.PublicGuid),
                 EncryptToken(partner.User.PublicGuid),
-                partner.User.UserName ?? string.Empty,
+                DeriveHandle(partner.User.PublicGuid),
                 partner.User.FullName,
                 partner.AvatarUrl,
                 presenceTracker.IsOnline(partnerId),
@@ -99,6 +99,13 @@ public sealed class ChatService(
             c.PublicGuid == convGuid && (c.UserAId == session.UserId || c.UserBId == session.UserId));
         if (conv is null)
             return ApiResult<PagedResult<ChatMessageDto>>.Fail("ConversationNotFound", "Conversation not found.");
+
+        var otherUserId = conv.UserAId == session.UserId ? conv.UserBId : conv.UserAId;
+        var blocked = await db.Blocks.AsNoTracking().AnyAsync(b =>
+            (b.BlockerUserId == session.UserId && b.BlockedUserId == otherUserId) ||
+            (b.BlockerUserId == otherUserId && b.BlockedUserId == session.UserId));
+        if (blocked)
+            return Forbidden<PagedResult<ChatMessageDto>>("Conversation unavailable because a block exists between users.");
 
         await MarkConversationReadInternalAsync(conv, session.UserId, convToken);
 
@@ -191,7 +198,7 @@ public sealed class ChatService(
         await realtime.NotifyUserAsync(recipientId, "NewMessageNotification", new
         {
             encryptedConversationId = convToken,
-            senderUsername = session.Username,
+            senderUsername = DeriveHandle(session.PublicGuid),
             senderName = session.FullName,
             preview = msg.IsEncrypted ? "🔒 Encrypted message" : msg.Body
         });
@@ -211,6 +218,13 @@ public sealed class ChatService(
             c.PublicGuid == convGuid && (c.UserAId == session.UserId || c.UserBId == session.UserId));
         if (conv is null) return ApiResult<bool>.Fail("ConversationNotFound", "Conversation not found.");
 
+        var otherUserId = conv.UserAId == session.UserId ? conv.UserBId : conv.UserAId;
+        var blocked = await db.Blocks.AsNoTracking().AnyAsync(b =>
+            (b.BlockerUserId == session.UserId && b.BlockedUserId == otherUserId) ||
+            (b.BlockerUserId == otherUserId && b.BlockedUserId == session.UserId));
+        if (blocked)
+            return Forbidden<bool>("Conversation unavailable because a block exists between users.");
+
         await MarkConversationReadInternalAsync(conv, session.UserId, convToken);
         return ApiResult<bool>.Ok(true);
     }
@@ -220,8 +234,8 @@ public sealed class ChatService(
         var session = await GetSessionAsync();
         if (session is null) return NoSession<UserPublicKeyDto>();
 
-        if (string.IsNullOrWhiteSpace(request.PublicKeyJwk))
-            return ApiResult<UserPublicKeyDto>.Fail("InvalidKey", "PublicKeyJwk is required.");
+        if (!IsValidPublicEcdhJwk(request.PublicKeyJwk))
+            return ApiResult<UserPublicKeyDto>.Fail("InvalidKey", "PublicKeyJwk must be a valid EC P-256 public key without private key fields.");
 
         var keyEntity = await db.UserPublicKeys.FirstOrDefaultAsync(k => k.UserId == session.UserId);
         if (keyEntity is null)
@@ -235,7 +249,7 @@ public sealed class ChatService(
         await db.SaveChangesAsync();
 
         return ApiResult<UserPublicKeyDto>.Ok(new UserPublicKeyDto(
-            EncryptToken(session.PublicGuid), session.Username, keyEntity.PublicKeyJwk, keyEntity.UpdatedAtUtc));
+            EncryptToken(session.PublicGuid), DeriveHandle(session.PublicGuid), keyEntity.PublicKeyJwk, keyEntity.UpdatedAtUtc));
     }
 
     public async Task<ApiResult<UserPublicKeyDto>> GetPublicKeyByUserTokenAsync(string userToken)
@@ -254,7 +268,7 @@ public sealed class ChatService(
 
         return ApiResult<UserPublicKeyDto>.Ok(new UserPublicKeyDto(
             EncryptToken(keyEntity.User.PublicGuid),
-            keyEntity.User.UserName ?? string.Empty,
+            DeriveHandle(keyEntity.User.PublicGuid),
             keyEntity.PublicKeyJwk,
             keyEntity.UpdatedAtUtc));
     }
@@ -271,15 +285,15 @@ public sealed class ChatService(
         if (updated > 0)
         {
             var otherUserId = conv.UserAId == readerUserId ? conv.UserBId : conv.UserAId;
-            var readerUsername = await db.Users.AsNoTracking()
+            var readerGuid = await db.Users.AsNoTracking()
                 .Where(u => u.Id == readerUserId)
-                .Select(u => u.UserName ?? string.Empty)
-                .FirstOrDefaultAsync() ?? string.Empty;
+                .Select(u => u.PublicGuid)
+                .FirstOrDefaultAsync();
 
             await chatHub.Clients.Group($"user-{otherUserId}").SendAsync("MessagesRead", new
             {
                 encryptedConversationId = convToken,
-                readerUsername,
+                readerUsername = readerGuid == Guid.Empty ? string.Empty : DeriveHandle(readerGuid),
                 readAtUtc = now
             });
         }
@@ -295,7 +309,7 @@ public sealed class ChatService(
             EncryptToken(m.PublicGuid),
             EncryptToken(convGuid),
             EncryptToken(senderGuid),
-            senderUsername,
+            senderGuid == Guid.Empty ? string.Empty : DeriveHandle(senderGuid),
             senderName,
             m.SenderUserId == viewerUserId,
             m.IsEncrypted,
@@ -308,4 +322,26 @@ public sealed class ChatService(
             m.IsRead,
             m.ReadAtUtc,
             m.SentAtUtc);
+
+    private static bool IsValidPublicEcdhJwk(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw.Length > 4096) return false;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
+            // Reject any JWK containing private key component 'd'.
+            if (root.TryGetProperty("d", out _)) return false;
+            if (!root.TryGetProperty("kty", out var kty) || kty.GetString() != "EC") return false;
+            if (!root.TryGetProperty("crv", out var crv) || crv.GetString() != "P-256") return false;
+            if (!root.TryGetProperty("x", out var x) || string.IsNullOrWhiteSpace(x.GetString())) return false;
+            if (!root.TryGetProperty("y", out var y) || string.IsNullOrWhiteSpace(y.GetString())) return false;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 }

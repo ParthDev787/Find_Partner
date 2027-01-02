@@ -33,9 +33,8 @@ public static class UrlTokenProtector
 {
     private const int NonceSize = 12;
     private const int TagSize = 16;
-    private const string DefaultSecret = "FinalDating_UrlToken_AES256_Secret_Key_2026!";
 
-    public static string EncryptGuid(Guid guid, string? secret = null)
+    public static string EncryptGuid(Guid guid, string? secret)
     {
         var key = DeriveKey(secret);
         var plainBytes = guid.ToByteArray();
@@ -54,7 +53,7 @@ public static class UrlTokenProtector
         return WebEncoders.Base64UrlEncode(combined);
     }
 
-    public static bool TryDecryptGuid(string? token, out Guid guid, string? secret = null)
+    public static bool TryDecryptGuid(string? token, out Guid guid, string? secret)
     {
         guid = Guid.Empty;
         if (string.IsNullOrWhiteSpace(token)) return false;
@@ -81,10 +80,142 @@ public static class UrlTokenProtector
         }
     }
 
+    /// <summary>Derives a deterministic opaque non-login public handle for chat/presence without exposing login username or GUID.</summary>
+    public static string DerivePublicHandle(Guid guid, string? secret)
+    {
+        var key = DeriveKey(secret);
+        var input = Encoding.UTF8.GetBytes($"handle:{guid:N}");
+        var mac = HMACSHA256.HashData(key, input);
+        return "m_" + WebEncoders.Base64UrlEncode(mac.AsSpan(0, 12));
+    }
+
     private static byte[] DeriveKey(string? secret)
     {
-        var raw = string.IsNullOrWhiteSpace(secret) ? DefaultSecret : secret;
-        return SHA256.HashData(Encoding.UTF8.GetBytes(raw));
+        if (string.IsNullOrWhiteSpace(secret) || secret.Trim().Length < 32)
+            throw new InvalidOperationException("UrlToken:Secret must be configured with at least 32 characters.");
+
+        return SHA256.HashData(Encoding.UTF8.GetBytes(secret));
+    }
+}
+
+public static class TokenHashHelper
+{
+    public static string ComputeSha256(string rawToken) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken))).ToLowerInvariant();
+}
+
+public static class LogSanitizer
+{
+    private static readonly string[] SensitiveQueryKeys = ["access_token", "token", "refreshtoken", "password", "secret", "key", "apikey"];
+
+    public static string CleanText(string? input, int maxLength = 500)
+    {
+        if (string.IsNullOrEmpty(input)) return string.Empty;
+        var sb = new StringBuilder(Math.Min(input.Length, maxLength));
+        foreach (var ch in input)
+        {
+            if (sb.Length >= maxLength) break;
+            sb.Append(char.IsControl(ch) ? ' ' : ch);
+        }
+        return sb.ToString().Trim();
+    }
+
+    public static string RedactQueryString(string? queryString)
+    {
+        if (string.IsNullOrEmpty(queryString)) return string.Empty;
+        var parsed = QueryHelpers.ParseQuery(queryString);
+        var parts = new List<string>(parsed.Count);
+        foreach (var kv in parsed)
+        {
+            var isSensitive = SensitiveQueryKeys.Any(k => k.Equals(kv.Key, StringComparison.OrdinalIgnoreCase));
+            var safeKey = CleanText(kv.Key, 64);
+            var safeVal = isSensitive ? "[REDACTED]" : CleanText(kv.Value.ToString(), 120);
+            parts.Add($"{safeKey}={safeVal}");
+        }
+        return parts.Count == 0 ? string.Empty : "?" + string.Join("&", parts);
+    }
+}
+
+public static class FileSignatureValidator
+{
+    private static readonly HashSet<string> AllowedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".gif"
+    };
+
+    private static readonly HashSet<string> AllowedImageContentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"
+    };
+
+    private static readonly HashSet<string> AllowedVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".webm", ".mov"
+    };
+
+    private static readonly HashSet<string> AllowedVideoContentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "video/mp4", "video/webm", "video/quicktime"
+    };
+
+    public static (bool IsValid, string SafeExtension, string SafeContentType, string? Error) ValidateImage(
+        string fileName,
+        string? contentType,
+        ReadOnlySpan<byte> headerBytes)
+    {
+        var ext = Path.GetExtension(fileName ?? string.Empty).ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(ext) || !AllowedImageExtensions.Contains(ext))
+            return (false, string.Empty, string.Empty, "Only JPG, PNG, WebP, and GIF images are allowed.");
+
+        if (!string.IsNullOrWhiteSpace(contentType) && !AllowedImageContentTypes.Contains(contentType))
+            return (false, string.Empty, string.Empty, "Unsupported image content type.");
+
+        if (headerBytes.Length < 8)
+            return (false, string.Empty, string.Empty, "Image file is invalid or too small.");
+
+        var isJpeg = headerBytes.Length >= 3 && headerBytes[0] == 0xFF && headerBytes[1] == 0xD8 && headerBytes[2] == 0xFF;
+        var isPng = headerBytes.Length >= 8 && headerBytes[0] == 0x89 && headerBytes[1] == 0x50 &&
+                    headerBytes[2] == 0x4E && headerBytes[3] == 0x47 && headerBytes[4] == 0x0D &&
+                    headerBytes[5] == 0x0A && headerBytes[6] == 0x1A && headerBytes[7] == 0x0A;
+        var isGif = headerBytes.Length >= 6 && headerBytes[0] == 'G' && headerBytes[1] == 'I' &&
+                    headerBytes[2] == 'F' && headerBytes[3] == '8' &&
+                    (headerBytes[4] == '7' || headerBytes[4] == '9') && headerBytes[5] == 'a';
+        var isWebp = headerBytes.Length >= 12 && headerBytes[0] == 'R' && headerBytes[1] == 'I' &&
+                     headerBytes[2] == 'F' && headerBytes[3] == 'F' &&
+                     headerBytes[8] == 'W' && headerBytes[9] == 'E' &&
+                     headerBytes[10] == 'B' && headerBytes[11] == 'P';
+
+        if (ext is ".jpg" or ".jpeg" && isJpeg) return (true, ".jpg", "image/jpeg", null);
+        if (ext == ".png" && isPng) return (true, ".png", "image/png", null);
+        if (ext == ".gif" && isGif) return (true, ".gif", "image/gif", null);
+        if (ext == ".webp" && isWebp) return (true, ".webp", "image/webp", null);
+
+        return (false, string.Empty, string.Empty, "Uploaded file content does not match a valid image signature.");
+    }
+
+    public static (bool IsValid, string SafeExtension, string SafeContentType, string? Error) ValidateVideo(
+        string fileName,
+        string? contentType,
+        ReadOnlySpan<byte> headerBytes)
+    {
+        var ext = Path.GetExtension(fileName ?? string.Empty).ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(ext) || !AllowedVideoExtensions.Contains(ext))
+            return (false, string.Empty, string.Empty, "Only MP4, WebM, and MOV videos are allowed.");
+
+        if (!string.IsNullOrWhiteSpace(contentType) && !AllowedVideoContentTypes.Contains(contentType))
+            return (false, string.Empty, string.Empty, "Unsupported video content type.");
+
+        if (headerBytes.Length < 12)
+            return (false, string.Empty, string.Empty, "Video file is invalid or too small.");
+
+        var isIsoMp4 = headerBytes[4] == 'f' && headerBytes[5] == 't' && headerBytes[6] == 'y' && headerBytes[7] == 'p';
+        var isWebm = headerBytes[0] == 0x1A && headerBytes[1] == 0x45 && headerBytes[2] == 0xDF && headerBytes[3] == 0xA3;
+
+        if (ext == ".mp4" && isIsoMp4) return (true, ".mp4", "video/mp4", null);
+        if (ext == ".mov" && isIsoMp4) return (true, ".mov", "video/quicktime", null);
+        if (ext == ".webm" && isWebm) return (true, ".webm", "video/webm", null);
+
+        return (false, string.Empty, string.Empty, "Uploaded file content does not match a valid video signature.");
     }
 }
 

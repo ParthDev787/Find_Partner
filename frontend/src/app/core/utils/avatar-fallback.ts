@@ -15,14 +15,24 @@ const PALETTE = [
   ['#ffe4e6', '#9f1239']
 ] as const;
 
+function escapeXml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 export function buildInitialsAvatar(name?: string | null, seed?: string | null): string {
   const label = (name || seed || 'U').trim();
   const parts = label.split(/\s+/).filter(Boolean);
-  const initials = (
+  const rawInitials = (
     parts.length >= 2
       ? `${parts[0][0]}${parts[parts.length - 1][0]}`
       : label.slice(0, 2)
   ).toUpperCase();
+  const initials = escapeXml(rawInitials);
 
   const hashSource = (seed || label).toLowerCase();
   let hash = 0;

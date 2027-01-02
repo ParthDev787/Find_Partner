@@ -120,7 +120,7 @@ public sealed class DiscoveryService(
 
             cards.Add(new DiscoveryCardDto(
                 EncryptToken(c.User.PublicGuid),
-                c.User.UserName ?? string.Empty,
+                string.Empty,
                 c.User.FullName,
                 c.Age,
                 c.Gender,

@@ -29,9 +29,34 @@ public sealed class MatchService(
         if (targetUser is null || targetUser.Id == session.UserId)
             return ApiResult<SwipeResultDto>.Fail("InvalidTarget", "Target profile does not exist.");
 
-        var action = string.IsNullOrWhiteSpace(request.Action) ? "Like" : request.Action.Trim();
-        var isPass = action.Equals("Pass", StringComparison.OrdinalIgnoreCase);
-        var isSuper = action.Equals("SuperLike", StringComparison.OrdinalIgnoreCase);
+        var isBlocked = await db.Blocks.AsNoTracking().AnyAsync(b =>
+            (b.BlockerUserId == session.UserId && b.BlockedUserId == targetUser.Id) ||
+            (b.BlockerUserId == targetUser.Id && b.BlockedUserId == session.UserId));
+        if (isBlocked)
+            return Forbidden<SwipeResultDto>("Interaction disabled because a block exists between users.");
+
+        var isTargetAdmin = await (
+            from ur in db.UserRoles
+            join r in db.Roles on ur.RoleId equals r.Id
+            where ur.UserId == targetUser.Id && r.Name == "Admin"
+            select ur.UserId
+        ).AnyAsync();
+        if (isTargetAdmin)
+            return ApiResult<SwipeResultDto>.Fail("InvalidTarget", "Target profile does not exist.");
+
+        var rawAction = string.IsNullOrWhiteSpace(request.Action) ? "Like" : request.Action.Trim();
+        var action = rawAction.ToLowerInvariant() switch
+        {
+            "like" => "Like",
+            "superlike" => "SuperLike",
+            "pass" => "Pass",
+            _ => string.Empty
+        };
+        if (string.IsNullOrEmpty(action))
+            return ApiResult<SwipeResultDto>.Fail("InvalidAction", "Swipe action must be Like, SuperLike, or Pass.");
+
+        var isPass = action == "Pass";
+        var isSuper = action == "SuperLike";
 
         if (!isPass)
         {
@@ -90,7 +115,7 @@ public sealed class MatchService(
                 RelatedRequestGuid = req.PublicGuid,
                 Type = "MatchRequest",
                 Title = isSuper ? "Super Like Match Request" : "New Match Request",
-                Message = $"{session.FullName} (@{session.Username}) {verb}."
+                Message = $"{session.FullName} {verb}."
             };
             db.MatchNotifications.Add(notif);
             await db.SaveChangesAsync();
@@ -120,7 +145,7 @@ public sealed class MatchService(
                 ActorUserId = session.UserId,
                 Type = "MatchAccepted",
                 Title = "It's a Match!",
-                Message = $"{session.FullName} (@{session.Username}) matched with you! Start chatting now."
+                Message = $"{session.FullName} matched with you! Start chatting now."
             };
             db.MatchNotifications.Add(notif);
             await db.SaveChangesAsync();
@@ -151,12 +176,21 @@ public sealed class MatchService(
         var session = await GetSessionAsync();
         if (session is null) return NoSession<IReadOnlyList<MatchItemDto>>();
 
+        var blockedIds = await db.Blocks.AsNoTracking()
+            .Where(b => b.BlockerUserId == session.UserId || b.BlockedUserId == session.UserId)
+            .Select(b => b.BlockerUserId == session.UserId ? b.BlockedUserId : b.BlockerUserId)
+            .ToHashSetAsync();
+
         var matches = await db.Matches.AsNoTracking()
             .Where(m => m.UserAId == session.UserId || m.UserBId == session.UserId)
             .OrderByDescending(m => m.MatchedAtUtc)
             .ToListAsync();
 
-        var partnerIds = matches.Select(m => m.UserAId == session.UserId ? m.UserBId : m.UserAId).Distinct().ToList();
+        var partnerIds = matches
+            .Select(m => m.UserAId == session.UserId ? m.UserBId : m.UserAId)
+            .Where(id => !blockedIds.Contains(id))
+            .Distinct()
+            .ToList();
         var profiles = await db.Profiles.Include(p => p.User).AsNoTracking()
             .Where(p => partnerIds.Contains(p.UserId))
             .ToDictionaryAsync(p => p.UserId);
@@ -177,7 +211,7 @@ public sealed class MatchService(
                 EncryptToken(m.PublicGuid),
                 EncryptToken(conv.PublicGuid),
                 EncryptToken(p.User.PublicGuid),
-                p.User.UserName ?? string.Empty,
+                string.Empty,
                 p.User.FullName,
                 p.Age,
                 p.City,
@@ -198,8 +232,9 @@ public sealed class MatchService(
         var pred = string.IsNullOrWhiteSpace(predicate) ? "i-like" : predicate.Trim().ToLowerInvariant();
         if (pred == "liked-me")
         {
+            var now = DateTime.UtcNow;
             var planCode = await db.UserSubscriptions.AsNoTracking()
-                .Where(s => s.UserId == session.UserId)
+                .Where(s => s.UserId == session.UserId && s.Status == "Active" && (s.ExpiresAtUtc == null || s.ExpiresAtUtc > now))
                 .Select(s => s.PlanCode)
                 .FirstOrDefaultAsync() ?? "FREE";
 
@@ -211,6 +246,11 @@ public sealed class MatchService(
             if (!canSee && !session.IsAdmin)
                 return Forbidden<IReadOnlyList<DiscoveryCardDto>>("Upgrade to Spark Gold to see everyone who liked you.");
         }
+
+        var blockedIds = await db.Blocks.AsNoTracking()
+            .Where(b => b.BlockerUserId == session.UserId || b.BlockedUserId == session.UserId)
+            .Select(b => b.BlockerUserId == session.UserId ? b.BlockedUserId : b.BlockerUserId)
+            .ToHashSetAsync();
 
         var iLiked = await db.Swipes.AsNoTracking()
             .Where(s => s.FromUserId == session.UserId && (s.Action == "Like" || s.Action == "SuperLike"))
@@ -228,6 +268,7 @@ public sealed class MatchService(
             "mutual" => iLiked.Intersect(likedMe).ToHashSet(),
             _ => iLiked
         };
+        targetIds.ExceptWith(blockedIds);
 
         var profiles = await db.Profiles
             .Include(p => p.User)
@@ -238,7 +279,7 @@ public sealed class MatchService(
 
         var cards = profiles.Select(p => new DiscoveryCardDto(
             EncryptToken(p.User.PublicGuid),
-            p.User.UserName ?? string.Empty,
+            string.Empty,
             p.User.FullName,
             p.Age,
             p.Gender,
@@ -264,8 +305,13 @@ public sealed class MatchService(
         var session = await GetSessionAsync();
         if (session is null) return NoSession<IReadOnlyList<MatchRequestItemDto>>();
 
+        var blockedIds = await db.Blocks.AsNoTracking()
+            .Where(b => b.BlockerUserId == session.UserId || b.BlockedUserId == session.UserId)
+            .Select(b => b.BlockerUserId == session.UserId ? b.BlockedUserId : b.BlockerUserId)
+            .ToHashSetAsync();
+
         var requests = await db.MatchRequests.AsNoTracking()
-            .Where(r => r.TargetUserId == session.UserId && r.Status == "Pending")
+            .Where(r => r.TargetUserId == session.UserId && r.Status == "Pending" && !blockedIds.Contains(r.SenderUserId))
             .OrderByDescending(r => r.CreatedAtUtc)
             .ToListAsync();
 
@@ -282,7 +328,7 @@ public sealed class MatchService(
                 return new MatchRequestItemDto(
                     EncryptToken(r.PublicGuid),
                     EncryptToken(p.User.PublicGuid),
-                    p.User.UserName ?? string.Empty,
+                    string.Empty,
                     p.User.FullName,
                     p.Age,
                     p.City,
@@ -306,6 +352,15 @@ public sealed class MatchService(
         var req = await db.MatchRequests.FirstOrDefaultAsync(r => r.PublicGuid == reqGuid && r.TargetUserId == session.UserId);
         if (req is null)
             return ApiResult<SwipeResultDto>.Fail("RequestNotFound", "Match request not found.");
+
+        if (accept)
+        {
+            var isBlocked = await db.Blocks.AsNoTracking().AnyAsync(b =>
+                (b.BlockerUserId == session.UserId && b.BlockedUserId == req.SenderUserId) ||
+                (b.BlockerUserId == req.SenderUserId && b.BlockedUserId == session.UserId));
+            if (isBlocked)
+                return Forbidden<SwipeResultDto>("Cannot accept request because a block exists between users.");
+        }
 
         req.Status = accept ? "Accepted" : "Rejected";
 
@@ -417,8 +472,9 @@ public sealed class MatchService(
 
     private async Task<string?> ValidateSwipeQuotaAsync(long userId, bool isSuperLike)
     {
+        var now = DateTime.UtcNow;
         var planCode = await db.UserSubscriptions.AsNoTracking()
-            .Where(s => s.UserId == userId)
+            .Where(s => s.UserId == userId && s.Status == "Active" && (s.ExpiresAtUtc == null || s.ExpiresAtUtc > now))
             .Select(s => s.PlanCode)
             .FirstOrDefaultAsync() ?? "FREE";
 

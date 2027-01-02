@@ -5,6 +5,7 @@ using FinalDating.Module.Chat.Services;
 using FinalDating.Shared.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace FinalDating.Module.Chat.Controllers;
 
@@ -24,6 +25,7 @@ public sealed class ChatController(ChatService service) : EnvelopeControllerBase
         Envelope(await service.GetMessagesAsync(token, page, pageSize));
 
     [HttpPost("conversations/{token}/messages")]
+    [EnableRateLimiting("ChatSendLimiter")]
     [RequireApiPermission("chat.send")]
     public async Task<ActionResult<ApiResponseEnvelope<ChatMessageDto>>> SendMessage(
         string token, [FromBody] SendMessageRequest request) =>

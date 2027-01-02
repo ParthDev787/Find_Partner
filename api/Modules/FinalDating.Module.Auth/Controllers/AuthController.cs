@@ -13,6 +13,7 @@ namespace FinalDating.Module.Auth.Controllers;
 public sealed class AuthController(AuthService authService) : EnvelopeControllerBase
 {
     [AllowAnonymous]
+    [EnableRateLimiting("UsernameCheckLimiter")]
     [HttpGet("check-username")]
     public async Task<ActionResult<ApiResponseEnvelope<UsernameAvailabilityDto>>> CheckUsername([FromQuery] string? username) =>
         Envelope(await authService.CheckUsernameAsync(username));

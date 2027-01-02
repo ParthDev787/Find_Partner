@@ -32,9 +32,13 @@ public sealed class FinalDatingDbContext(DbContextOptions<FinalDatingDbContext> 
     {
         base.OnModelCreating(builder);
 
-        builder.Entity<AppUser>()
-            .HasIndex(u => u.PublicGuid)
-            .IsUnique();
+        builder.Entity<AppUser>(e =>
+        {
+            e.HasIndex(u => u.PublicGuid).IsUnique();
+            e.HasIndex(u => u.NormalizedEmail)
+                .IsUnique()
+                .HasFilter("\"NormalizedEmail\" IS NOT NULL");
+        });
 
         builder.Entity<UserProfile>(e =>
         {
@@ -145,6 +149,11 @@ public sealed class FinalDatingDbContext(DbContextOptions<FinalDatingDbContext> 
         if (Database.IsSqlite())
         {
             await Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;", ct);
+            await Database.ExecuteSqlRawAsync("""
+                CREATE UNIQUE INDEX IF NOT EXISTS "IX_AspNetUsers_NormalizedEmail_Unique"
+                ON "AspNetUsers" ("NormalizedEmail")
+                WHERE "NormalizedEmail" IS NOT NULL;
+                """, ct);
 
             // Safe idempotent schema upgrade for existing local SQLite databases
             var conn = Database.GetDbConnection();
@@ -221,6 +230,12 @@ public sealed class FinalDatingDbContext(DbContextOptions<FinalDatingDbContext> 
         string alterSql,
         CancellationToken ct)
     {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(tableName, "^[a-zA-Z0-9_]+$") ||
+            !System.Text.RegularExpressions.Regex.IsMatch(columnName, "^[a-zA-Z0-9_]+$"))
+        {
+            throw new ArgumentException("Invalid SQL identifier.");
+        }
+
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "PRAGMA table_info('" + tableName + "');";
         await using var reader = await cmd.ExecuteReaderAsync(ct);
